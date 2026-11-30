@@ -31,6 +31,30 @@ export function parseTencentTimestamp(value: unknown): number {
   if (!Number.isFinite(timestamp)) {
     throw new Error(`腾讯行情时间无效：${text}`);
   }
+  // Date.parse 会把 2 月 30 日静默滚到 3 月 2 日；回查各字段是否与输入一致。
+  const parsed = new Date(timestamp);
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Shanghai',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(parsed);
+  const field = (type: Intl.DateTimeFormatPartTypes): string =>
+    parts.find((part) => part.type === type)?.value ?? '';
+  if (
+    field('year') !== year ||
+    field('month') !== month ||
+    field('day') !== day ||
+    field('hour') !== hour ||
+    field('minute') !== minute ||
+    field('second') !== second
+  ) {
+    throw new Error(`腾讯行情时间无效：${text}`);
+  }
   return timestamp;
 }
 

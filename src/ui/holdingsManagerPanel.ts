@@ -200,9 +200,13 @@ function readCashInput(value: unknown): CashBalance | undefined {
   if (!isRecord(value)) {
     return undefined;
   }
-  const amount = typeof value.amount === 'number'
-    ? value.amount
-    : Number(value.amount);
+  // 页面可能发 number 或数字字符串；null / 布尔 / 数组 / 空白经 Number() 也会变成 0 或 1，这里明确拒绝。
+  const rawAmount = value.amount;
+  const amount = typeof rawAmount === 'number'
+    ? rawAmount
+    : typeof rawAmount === 'string' && rawAmount.trim()
+      ? Number(rawAmount)
+      : NaN;
   if (!Number.isFinite(amount) || amount < 0) {
     return undefined;
   }

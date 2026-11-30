@@ -343,6 +343,24 @@ test('manager rejects invalid cash before writing the portfolio', async () => {
   assert.deepEqual(harness.repository.getSnapshot(), before);
 });
 
+test('manager rejects cash amounts that only coerce to a number', async () => {
+  for (const amount of [null, true, [], '   ']) {
+    const harness = await managerHarness();
+    const before = harness.repository.getSnapshot();
+    await harness.send({
+      type: 'save',
+      rows: [{ id: 'hk', symbol: '00700.HK', quantity: '123', averageCost: '401.25' }],
+      cash: { amount, currency: 'CNY' },
+    });
+    assert.ok(
+      harness.messages.some((message) =>
+        message.type === 'saveError' && /现金金额/.test(String(message.message))),
+      `amount ${JSON.stringify(amount)} should be rejected`,
+    );
+    assert.deepEqual(harness.repository.getSnapshot(), before);
+  }
+});
+
 test('a pending save locks draft mutations and duplicate saves until the single write finishes', async () => {
   let finish = () => {};
   let writes = 0;

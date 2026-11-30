@@ -240,6 +240,16 @@ test('parses Tencent A-share and Hong Kong timestamps as China Standard Time', (
   );
 });
 
+test('rejects Tencent timestamps with impossible calendar dates instead of rolling over', () => {
+  assert.throws(() => parseTencentTimestamp('20260230093000'), /腾讯行情时间无效/);
+  assert.throws(() => parseTencentTimestamp('20260229103000'), /腾讯行情时间无效/);
+  assert.throws(() => parseTencentTimestamp('20260431093000'), /腾讯行情时间无效/);
+  assert.equal(
+    parseTencentTimestamp('20240229103000'),
+    Date.parse('2024-02-29T10:30:00+08:00'),
+  );
+});
+
 test('parses batch quotes without assigning a final market state', () => {
   const payload = {
     sh600519: row('贵州茅台', '1350.60', '1361.76', '20260731100530'),
