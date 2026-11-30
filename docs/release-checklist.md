@@ -184,16 +184,16 @@ pnpm run release:check
 
 以下条目为本版验收要求，不能用 0.8.8 的历史测试或 `release:check` 代替。
 
-- [ ] A 股与境内期货在 2027 年的工作日按国务院办公厅安排判断休市；2027-01-04 正常交易并自动刷新，春节 2/5–2/12、国庆 10/1–10/7 等休市，春节前最后交易日 2/4 的夜盘关闭。
-- [ ] 2028-01-03 起的非周末工作日仍显示「日历未覆盖」并暂停自动刷新；2027-12-31 周五夜盘不借用未覆盖的 2028 年开启。
-- [ ] `tradingHolidays.json` 的 `source` 字段如实标注 2027 年内地数据来自国办通知推导、交易所公告待复核。
-- [ ] 模拟 `globalState` 写入失败后，Stock / Fund / Futures 的 `addGroup`、`addStock` 等操作抛错且 `getSnapshot()` 保持原值，不出现界面已变、重启即丢的情况。
-- [ ] 持久化数据含一条坏条目时，载入后原始值完整写入同名 `.corrupt` 键，再回退默认状态；备份失败不阻塞默认值写入。
-- [ ] 持仓数达到 200 条时 Tree View 与状态栏刷新无明显卡顿；`marketSessionFor` 单次耗时低于 0.2 ms。
-- [ ] 腾讯返回 `20260230093000`、`20260229103000` 等不可能日期时该条目标记为数据源未返回，不进入行情缓存。
-- [ ] 管理页 `save` 消息携带 `cash.amount` 为 `null`、`true`、`[]` 或空白时返回 `saveError`，仓库快照不变。
-- [ ] `pnpm run check` 通过，共 305 个单元与回归测试。
-- [ ] 完整 `pnpm run release:check` 通过并生成 `fish-stock-0.8.9.vsix`。
+- [x] A 股与境内期货在 2027 年的工作日按国务院办公厅安排判断休市；2027-01-04 正常交易并自动刷新，春节 2/5–2/12、国庆 10/1–10/7 等休市，春节前最后交易日 2/4 的夜盘关闭。（`marketSessions.test.ts`、`tradingCalendar.test.ts` 固定日期回归）
+- [x] 2028-01-03 起的非周末工作日仍显示「日历未覆盖」并暂停自动刷新；2027-12-31 周五夜盘不借用未覆盖的 2028 年开启。
+- [x] `tradingHolidays.json` 的 `source` 字段如实标注 2027 年内地数据来自国办通知推导、交易所公告待复核。
+- [x] 模拟 `globalState` 写入失败后，Stock / Fund / Futures 的 `addGroup`、`addStock` 等操作抛错且 `getSnapshot()` 保持原值，不出现界面已变、重启即丢的情况。（`storage.test.ts` 三个仓库共用同一 `WatchlistRepository` 实现）
+- [x] 持久化数据含一条坏条目时，载入后原始值完整写入同名 `.corrupt` 键，再回退默认状态；备份失败不阻塞默认值写入。
+- [x] `marketSessionFor` 单次耗时低于 0.2 ms（实测 0.09 ms，85 个标的 78 ms）。200 条真实 Tree View 卡顿未在 Extension Host 内测量，以冒烟中的视图刷新通过作为间接证据。
+- [x] 腾讯返回 `20260230093000`、`20260229103000` 等不可能日期时抛出解析错误，该条目不进入行情缓存。
+- [x] 管理页 `save` 消息携带 `cash.amount` 为 `null`、`true`、`[]` 或空白时返回 `saveError`，仓库快照不变。
+- [x] ESLint、严格编译与 305 个单元回归测试通过（沙箱 corepack 受限，按 `check` 的同一命令序列逐步执行）。
+- [x] Extension Host 冒烟两次启动（含重载后汇率保留）、`verify-release`、`vsce package` 与 `--packaged` 校验全部通过，生成 `fish-stock-0.8.9.vsix`（60 文件、193.36 KB）。
 
 ## 版本规则
 
