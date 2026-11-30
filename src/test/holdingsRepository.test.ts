@@ -150,7 +150,17 @@ test('replaces invalid persisted data with an empty safe state', async () => {
   });
   const repository = new HoldingsRepository(backing);
   assert.deepEqual(await repository.load(), { version: 1, holdings: [] });
-  assert.equal(backing.updateCount, 1);
+  // 一次写 .corrupt 备份，一次写空状态。
+  assert.equal(backing.updateCount, 2);
+});
+
+test('backs up invalid persisted holdings before writing the empty state', async () => {
+  const corrupt = { version: 1, holdings: [{ ...holding, averageCost: 0 }] };
+  const backing = new MemoryStateStore(corrupt);
+  const repository = new HoldingsRepository(backing);
+
+  assert.deepEqual(await repository.load(), { version: 1, holdings: [] });
+  assert.deepEqual(backing.get('fishStock.holdings.v1.corrupt'), corrupt);
 });
 
 test('persists cash with holdings and preserves it across holding-only changes', async () => {

@@ -11,14 +11,19 @@ import {
 } from '../storage/watchlistRepository';
 
 class MemoryStateStore implements StateStore {
-  private readonly values = new Map<string, unknown>();
+  public readonly values = new Map<string, unknown>();
   public updateCount = 0;
+  public failNextUpdate = false;
 
   public get<T>(key: string): T | undefined {
     return this.values.get(key) as T | undefined;
   }
 
   public async update(key: string, value: unknown): Promise<void> {
+    if (this.failNextUpdate) {
+      this.failNextUpdate = false;
+      throw new Error('storage failed');
+    }
     this.updateCount += 1;
     this.values.set(key, structuredClone(value));
   }
@@ -84,6 +89,57 @@ test('does not persist an unchanged group collapse state', async () => {
 
   await repository.setGroupCollapsed('default', true);
   assert.equal(store.updateCount, updatesAfterLoad + 1);
+});
+
+test('keeps the in-memory watchlist unchanged when a save fails', async () => {
+  const store = new MemoryStateStore();
+  const repository = new WatchlistRepository(store);
+  await repository.load();
+  const before = repository.getSnapshot();
+
+  store.failNextUpdate = true;
+  await assert.rejects(repository.addGroup('group-2', '观察'), /storage failed/);
+  assert.deepEqual(repository.getSnapshot(), before);
+
+  await repository.addGroup('group-2', '观察');
+  assert.deepEqual(
+    repository.getSnapshot().groups.map((group) => group.name),
+    [...before.groups.map((group) => group.name), '观察'],
+  );
+});
+
+test('backs up invalid persisted watchlist data before writing the default state', async () => {
+  const corrupt = {
+    version: 1,
+    groups: [
+      {
+        id: 'default',
+        name: '默认',
+        collapsed: false,
+        stocks: [
+          { id: 'a', symbol: '600519.SH', market: 'CN' },
+          { id: 'b', symbol: '600519.SH', market: 'CN' },
+        ],
+      },
+    ],
+  };
+  const store = new MemoryStateStore();
+  store.values.set('fishStock.watchlist.v1', corrupt);
+  const repository = new WatchlistRepository(store);
+
+  assert.deepEqual(await repository.load(), createDefaultWatchlist());
+  assert.deepEqual(store.get('fishStock.watchlist.v1.corrupt'), corrupt);
+});
+
+test('still writes the default watchlist when the corrupt backup fails', async () => {
+  const store = new MemoryStateStore();
+  store.values.set('fishStock.watchlist.v1', { version: 1, groups: [] });
+  store.failNextUpdate = true;
+  const repository = new WatchlistRepository(store);
+
+  assert.deepEqual(await repository.load(), createDefaultWatchlist());
+  assert.equal(store.get('fishStock.watchlist.v1.corrupt'), undefined);
+  assert.deepEqual(store.get('fishStock.watchlist.v1'), createDefaultWatchlist());
 });
 
 test('creates the expected grouped first-run watchlist', () => {

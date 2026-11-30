@@ -10,6 +10,7 @@ import { normalizeSymbol } from '../domain/symbol';
 import type { StateStore } from './watchlistRepository';
 
 const STORAGE_KEY = 'fishStock.holdings.v1';
+const CORRUPT_STORAGE_KEY = 'fishStock.holdings.v1.corrupt';
 
 export class HoldingsValidationError extends Error {
   public constructor(message: string) {
@@ -172,12 +173,21 @@ export class HoldingsRepository {
         this.state = parseHoldingsState(stored);
         return cloneState(this.state);
       } catch {
-        // Replace invalid persisted data with the safe empty state below.
+        await this.backupCorruptState(stored);
       }
     }
     this.state = emptyState();
     await this.persist();
     return cloneState(this.state);
+  }
+
+  /** 备份失败不能阻止后续写入空状态。 */
+  private async backupCorruptState(stored: unknown): Promise<void> {
+    try {
+      await this.store.update(CORRUPT_STORAGE_KEY, stored);
+    } catch {
+      // 备份是尽力而为。
+    }
   }
 
   public getSnapshot(): HoldingsState {
@@ -208,10 +218,7 @@ export class HoldingsRepository {
     await this.save(state);
   }
 
-  /**
- * 调整手动顺序。只在同币种分组内生效，跨币种调用会原样返回。
- * 走 `save()` 因此沿用整批校验，不会出现半成品顺序。
- */
+  /** 调整手动顺序；0.8.0 起为跨币种统一列表，走 `save()` 沿用整批校验。 */
   public async moveHolding(holdingId: string, delta: -1 | 1): Promise<void> {
     const state = this.getSnapshot();
     this.requireHolding(state, holdingId);

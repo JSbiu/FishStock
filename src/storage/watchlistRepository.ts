@@ -3,6 +3,7 @@ import { moveItem, type MoveDirection } from '../domain/sorting';
 import { normalizeSymbol } from '../domain/symbol';
 
 const STORAGE_KEY = 'fishStock.watchlist.v1';
+const CORRUPT_SUFFIX = '.corrupt';
 
 export interface WatchlistRepositoryOptions {
   storageKey?: string;
@@ -287,12 +288,22 @@ export class WatchlistRepository {
         this.state = parseWatchlistState(stored);
         return cloneState(this.state);
       } catch {
-        // Replace invalid persisted data with the safe first-run state below.
+        // 保留一份原始数据，避免一条坏条目让整份自选无痕消失。
+        await this.backupCorruptState(stored);
       }
     }
     this.state = this.createDefault();
     await this.store.update(this.storageKey, this.state);
     return cloneState(this.state);
+  }
+
+  /** 备份失败不能阻止后续写入默认值；真正的故障会在写默认值时再次暴露。 */
+  private async backupCorruptState(stored: unknown): Promise<void> {
+    try {
+      await this.store.update(`${this.storageKey}${CORRUPT_SUFFIX}`, stored);
+    } catch {
+      // 备份是尽力而为。
+    }
   }
 
   public getSnapshot(): WatchlistState {
@@ -418,11 +429,8 @@ export class WatchlistRepository {
   }
 
   private async save(state: WatchlistState): Promise<void> {
-    this.state = parseWatchlistState(state);
-    await this.persist();
-  }
-
-  private async persist(): Promise<void> {
-    await this.store.update(this.storageKey, this.state);
+    const parsed = parseWatchlistState(state);
+    await this.store.update(this.storageKey, parsed);
+    this.state = parsed;
   }
 }
