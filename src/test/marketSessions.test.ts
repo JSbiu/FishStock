@@ -189,8 +189,8 @@ test('keeps refreshing briefly after a window ends so the closing price can sett
 });
 
 test('marks mainland calendar gaps unknown without windows or automatic refresh', () => {
-  const cn = marketSessionFor(A_SHARE, at('2027-01-04T10:00:00'));
-  const cnf = marketSessionFor(AU, at('2027-01-04T10:00:00'));
+  const cn = marketSessionFor(A_SHARE, at('2028-01-03T10:00:00'));
+  const cnf = marketSessionFor(AU, at('2028-01-03T10:00:00'));
   assert.deepEqual(
     [cn.phase, cn.label, cn.exact, cn.staleReason, cn.nextOpenAt, cn.lastWindowEnd],
     ['unknown', '交易日历未覆盖', false, 'calendar-uncovered', undefined, undefined],
@@ -199,8 +199,20 @@ test('marks mainland calendar gaps unknown without windows or automatic refresh'
     [cnf.phase, cnf.label, cnf.staleReason, cnf.nextOpenAt, cnf.lastWindowEnd],
     ['unknown', '交易日历未覆盖', 'calendar-uncovered', undefined, undefined],
   );
-  assert.equal(shouldAutoRefreshSymbol(A_SHARE, at('2027-01-04T10:00:00')), false);
-  assert.equal(shouldAutoRefreshSymbol(AU, at('2027-01-04T10:00:00')), false);
+  assert.equal(shouldAutoRefreshSymbol(A_SHARE, at('2028-01-03T10:00:00')), false);
+  assert.equal(shouldAutoRefreshSymbol(AU, at('2028-01-03T10:00:00')), false);
+});
+
+test('applies the 2027 mainland calendar to sessions and night trading', () => {
+  const trading = marketSessionFor(A_SHARE, at('2027-01-04T10:00:00'));
+  assert.deepEqual([trading.phase, trading.label], ['trading', '上午交易']);
+  const springFestival = marketSessionFor(A_SHARE, at('2027-02-09T10:00:00'));
+  assert.deepEqual([springFestival.phase, springFestival.label], ['closed', '节假日休市']);
+  // 春节前最后一个交易日 2/4 的夜盘关闭，不因 2/5 已登记为休市而误开。
+  const beforeFestival = marketSessionFor(AU, at('2027-02-04T21:30:00'));
+  assert.deepEqual([beforeFestival.phase, beforeFestival.label], ['closed', '已收盘']);
+  assert.equal(shouldAutoRefreshSymbol(A_SHARE, at('2027-01-04T10:00:00')), true);
+  assert.equal(shouldAutoRefreshSymbol(A_SHARE, at('2027-02-09T10:00:00')), false);
 });
 
 test('keeps known 2027 Hong Kong sessions and weekend labels intact', () => {
@@ -213,11 +225,12 @@ test('keeps known 2027 Hong Kong sessions and weekend labels intact', () => {
 });
 
 test('does not borrow an uncovered 2027 trading day for the last covered night', () => {
-  const session = marketSessionFor(AU, at('2026-12-31T21:30:00'));
+  // 2027-12-31 周五夜盘指向 2028-01-04，而 2028 年日历未覆盖。
+  const session = marketSessionFor(AU, at('2027-12-31T21:30:00'));
   assert.equal(session.phase, 'closed');
   assert.equal(session.label, '已收盘');
   assert.equal(session.nextOpenAt, undefined);
-  assert.equal(shouldAutoRefreshSymbol(AU, at('2026-12-31T21:30:00')), false);
+  assert.equal(shouldAutoRefreshSymbol(AU, at('2027-12-31T21:30:00')), false);
 });
 
 test('keeps window cache isolated between futures products with different night ends', () => {

@@ -66,22 +66,34 @@ test('keeps Hong Kong 2027 trading days open after the official calendar extensi
   assert.equal(isHalfTradingDay('HK', '2027-12-31'), true);
 });
 
-test('does not guess mainland trading days after the verified calendar ends', () => {
-  assert.equal(isTradingDay('CN', at('2027-01-04')), false);
-  assert.equal(isTradingDay('CNF', at('2027-01-04')), false);
-  assert.equal(isTradingDay('CN', at('2027-02-15')), false);
+test('applies the 2027 mainland calendar derived from the State Council schedule', () => {
+  assert.equal(isTradingDay('CN', at('2027-01-04')), true);
+  assert.equal(isTradingDay('CNF', at('2027-01-04')), true);
+  assert.equal(isTradingDay('CN', at('2027-02-09')), false);
+  assert.equal(isTradingDay('CN', at('2027-02-12')), false);
+  assert.equal(isTradingDay('CN', at('2027-06-09')), false);
+  assert.equal(isTradingDay('CN', at('2027-09-15')), false);
+  assert.equal(isTradingDay('CN', at('2027-10-04')), false);
   assert.equal(isTradingDay('CN', at('2027-01-02')), false);
+});
+
+test('does not guess mainland trading days after the verified calendar ends', () => {
+  assert.equal(isTradingDay('CN', at('2028-01-03')), false);
+  assert.equal(isTradingDay('CNF', at('2028-01-03')), false);
+  assert.equal(isTradingDay('CN', at('2028-02-14')), false);
 });
 
 test('reports explicit calendar coverage independently from the last holiday', () => {
   assert.equal(hasCalendarCoverage('CN', '2026-12-31'), true);
   assert.equal(hasCalendarCoverage('HK', '2026-12-31'), true);
-  assert.equal(hasCalendarCoverage('CN', '2027-01-01'), false);
+  assert.equal(hasCalendarCoverage('CN', '2027-01-01'), true);
+  assert.equal(hasCalendarCoverage('CN', '2027-12-31'), true);
+  assert.equal(hasCalendarCoverage('CN', '2028-01-01'), false);
   assert.equal(hasCalendarCoverage('HK', '2027-01-01'), true);
   assert.equal(hasCalendarCoverage('HK', '2027-12-31'), true);
   assert.equal(hasCalendarCoverage('HK', '2028-01-03'), false);
   assert.equal(hasCalendarCoverage('US', '2026-08-12'), false);
-  assert.equal(calendarCoverageEnd('CNF'), '2026-12-31');
+  assert.equal(calendarCoverageEnd('CNF'), '2027-12-31');
   assert.equal(calendarCoverageEnd('HK'), '2027-12-31');
 });
 
@@ -102,7 +114,9 @@ test('auto refresh runs when at least one watched market is trading', () => {
   assert.equal(shouldAutoRefresh(['CN', 'HK'], at('2026-05-25')), true);
   assert.equal(shouldAutoRefresh(['HK'], at('2026-05-25')), false);
   assert.equal(shouldAutoRefresh(['CNF'], at('2026-10-01')), false);
-  assert.equal(shouldAutoRefresh(['CN'], at('2027-01-04')), false);
+  assert.equal(shouldAutoRefresh(['CN'], at('2027-01-04')), true);
+  assert.equal(shouldAutoRefresh(['CN'], at('2027-02-09')), false);
+  assert.equal(shouldAutoRefresh(['CN'], at('2028-01-03')), false);
   assert.equal(shouldAutoRefresh(['HK'], at('2027-01-04')), true);
   assert.equal(shouldAutoRefresh([], at('2026-05-25')), false);
 });
