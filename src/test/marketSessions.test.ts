@@ -219,3 +219,14 @@ test('does not borrow an uncovered 2027 trading day for the last covered night',
   assert.equal(session.nextOpenAt, undefined);
   assert.equal(shouldAutoRefreshSymbol(AU, at('2026-12-31T21:30:00')), false);
 });
+
+test('keeps window cache isolated between futures products with different night ends', () => {
+  // AU 夜盘到 02:30，RB 夜盘到 23:00；同一时刻两者必须落在不同的窗口缓存键上。
+  const auLate = marketSessionFor(AU, at('2026-12-04T23:30:00'));
+  const rbLate = marketSessionFor(RB, at('2026-12-04T23:30:00'));
+  assert.deepEqual([auLate.phase, auLate.label], ['trading', '夜盘']);
+  assert.deepEqual([rbLate.phase, rbLate.label], ['closed', '已收盘']);
+
+  const rbBefore = marketSessionFor(RB, at('2026-12-04T22:59:00'));
+  assert.deepEqual([rbBefore.phase, rbBefore.label], ['trading', '夜盘']);
+});

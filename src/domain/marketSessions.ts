@@ -21,6 +21,9 @@ interface SessionWindow {
 
 const DAY_MS = 24 * 60 * 60 * 1_000;
 const LOOK_AROUND_DAYS = 16;
+/** 同一日期的窗口在进程内不变；按 (市场, 夜盘终点, 上海日期) 缓存，避免每次调用重建 33 天数组。 */
+const WINDOW_CACHE_LIMIT = 512;
+const windowCache = new Map<string, SessionWindow[]>();
 
 function addDays(dateString: string, days: number): string {
   const timestamp = Date.parse(`${dateString}T00:00:00Z`) + days * DAY_MS;
@@ -140,6 +143,14 @@ function futuresWindows(symbol: string, dateString: string): SessionWindow[] {
 }
 
 function windowsAround(symbol: NormalizedSymbol, dateString: string): SessionWindow[] {
+  const nightEnd = symbol.market === 'CNF'
+    ? futuresSessionRule(symbol.symbol)?.nightEndMinutes
+    : undefined;
+  const cacheKey = `${symbol.market}:${nightEnd ?? '-'}:${dateString}`;
+  const cached = windowCache.get(cacheKey);
+  if (cached) {
+    return cached;
+  }
   const windows: SessionWindow[] = [];
   for (let offset = -LOOK_AROUND_DAYS; offset <= LOOK_AROUND_DAYS; offset += 1) {
     const candidate = addDays(dateString, offset);
@@ -149,7 +160,12 @@ function windowsAround(symbol: NormalizedSymbol, dateString: string): SessionWin
         : stockWindows(symbol.market, candidate)),
     );
   }
-  return windows.sort((left, right) => left.start - right.start);
+  windows.sort((left, right) => left.start - right.start);
+  if (windowCache.size >= WINDOW_CACHE_LIMIT) {
+    windowCache.clear();
+  }
+  windowCache.set(cacheKey, windows);
+  return windows;
 }
 
 function quoteValidSince(
