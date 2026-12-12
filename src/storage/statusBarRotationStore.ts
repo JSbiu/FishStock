@@ -83,6 +83,11 @@ export class StatusBarRotationStore {
     return !this.state.excluded[kind].includes(groupId);
   }
 
+  public async replace(state: StatusBarRotationState): Promise<void> {
+    await this.store.update(STORAGE_KEY, state);
+    this.state = cloneState(state);
+  }
+
   public async setIncludedGroupIds(
     current: StatusBarGroupIds,
     included: StatusBarGroupIds,
@@ -95,7 +100,6 @@ export class StatusBarRotationStore {
       const includedIds = new Set(included[kind]);
       excluded[kind] = current[kind].filter((groupId) => !includedIds.has(groupId));
     }
-    this.state = { version: 1, excluded };
-    await this.store.update(STORAGE_KEY, this.state);
+    await this.replace({ version: 1, excluded });
   }
 }

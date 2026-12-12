@@ -242,6 +242,10 @@ export class HoldingsRepository {
     });
   }
 
+  public async replace(state: HoldingsState): Promise<void> {
+    await this.save(state);
+  }
+
   public async replaceHoldings(holdings: readonly Holding[]): Promise<void> {
     const state = this.getSnapshot();
     await this.save({

@@ -92,18 +92,21 @@ export class ViewOptionsStore {
     return { ...this.state };
   }
 
+  public async replace(state: ViewOptionsState): Promise<void> {
+    await this.store.update(STORAGE_KEY, state);
+    this.state = { ...state };
+  }
+
   public async setViewMode(kind: ViewKind, mode: ViewMode): Promise<void> {
     const state = this.getSnapshot();
     state[kind] = mode;
-    this.state = state;
-    await this.store.update(STORAGE_KEY, this.state);
+    await this.replace(state);
   }
 
   public async setHoldingSort(sort: HoldingSortState): Promise<void> {
     const state = this.getSnapshot();
     state.holdingsSort = sort.key;
     state.holdingsSortDesc = sort.desc;
-    this.state = state;
-    await this.store.update(STORAGE_KEY, this.state);
+    await this.replace(state);
   }
 }

@@ -313,6 +313,10 @@ export class WatchlistRepository {
     return cloneState(this.state);
   }
 
+  public async replace(state: WatchlistState): Promise<void> {
+    await this.save(state);
+  }
+
   public async clear(): Promise<void> {
     await this.save(createEmptyWatchlist());
   }

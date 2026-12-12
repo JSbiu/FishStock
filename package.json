@@ -318,6 +318,14 @@
         "icon": "$(add)"
       },
       {
+        "command": "fishStock.exportBackup",
+        "title": "FishStock: 导出本地备份"
+      },
+      {
+        "command": "fishStock.restoreBackup",
+        "title": "FishStock: 从本地备份恢复"
+      },
+      {
         "command": "fishStock.toggleHoldingsPrivacy",
         "title": "FishStock: 切换持仓隐私模式",
         "icon": "$(eye-closed)"
@@ -595,6 +603,16 @@
           "command": "fishStock.selectStatusBarMode",
           "when": "view == fishStock.holdings",
           "group": "3_status@1"
+        },
+        {
+          "command": "fishStock.exportBackup",
+          "when": "view == fishStock.holdings",
+          "group": "8_backup@1"
+        },
+        {
+          "command": "fishStock.restoreBackup",
+          "when": "view == fishStock.holdings",
+          "group": "8_backup@2"
         },
         {
           "command": "fishStock.clearHoldings",

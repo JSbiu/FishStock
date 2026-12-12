@@ -42,6 +42,8 @@ const REQUIRED_COMMANDS = [
   'fishStock.selectStatusBarMode',
   'fishStock.toggleHoldingsPrivacy',
   'fishStock.selectHoldingsPreset',
+  'fishStock.exportBackup',
+  'fishStock.restoreBackup',
 ] as const;
 
 export async function run(): Promise<void> {
@@ -69,6 +71,8 @@ export async function run(): Promise<void> {
   await commands.executeCommand('fishStock.expandAllFuturesGroups');
   await commands.executeCommand('fishStock.openHoldings');
   await commands.executeCommand('fishStock.manageHoldings');
+  await commands.executeCommand('fishStock.toggleHoldingsPrivacy');
+  await commands.executeCommand('fishStock.toggleHoldingsPrivacy');
 
   const config = workspace.getConfiguration('fishStock.holdings');
   const originalRate = config.inspect<number | null>('hkdToCnyRate')?.globalValue;
@@ -290,6 +294,11 @@ async function verifySavedHoldingViews(): Promise<void> {
     assert.doesNotMatch(reorderedDescription, /^123 股/);
     const item = Reflect.get(status, 'item') as StatusBarItem;
     assert.match(item.text, /\+615\.00 CNY/, '状态栏没有显示保存后的持仓盈亏');
+    status.setMode('portfolio');
+    assert.match(item.text, /仓位 87\.12%/);
+    status.setPrivacy(true);
+    assert.match(item.text, /持仓已隐藏/);
+    assert.doesNotMatch(String(item.tooltip), /615|87\.12/);
   } finally {
     manager.dispose();
     status.dispose();

@@ -15,6 +15,7 @@ import {
   buildFuturesCommandSet,
   buildStockCommandSet,
 } from './commands/commandSets';
+import { registerBackupCommands } from './commands/registerBackupCommands';
 import { registerHoldingsCommands } from './commands/registerHoldingsCommands';
 import { registerWatchlistCommands } from './commands/registerWatchlistCommands';
 import {
@@ -987,6 +988,24 @@ export async function activate(context: ExtensionContext): Promise<void> {
       await statusBarDisplay.setMode(picked.mode, key);
       statusBar.setMode(picked.mode, key);
       window.setStatusBarMessage('FishStock: ' + picked.label, 2500);
+    }),
+    ...registerBackupCommands({
+      stock: stockRepository, fund: fundRepository, futures: futuresRepository,
+      portfolio: holdingsRepository, views: viewOptions, rotation: statusBarRotation,
+      display: statusBarDisplay,
+      blocked: () => privacy || holdingsManager.hasPendingEdits,
+      refresh: () => {
+        const views = viewOptions.getSnapshot();
+        stockTreeProvider.setViewMode(views.stock);
+        fundTreeProvider.setViewMode(views.fund);
+        futuresTreeProvider.setViewMode(views.futures);
+        holdingsTreeProvider.setSort({ key: views.holdingsSort, desc: views.holdingsSortDesc });
+        refreshHoldingGroupCatalog();
+        statusBar.setMode(statusBarDisplay.getMode(), statusBarDisplay.getFixedKey());
+        void afterHoldingsChange();
+        sessionMonitors.futures?.refresh();
+        startBackgroundRefresh(refreshAll, logSessionMonitorError);
+      },
     }),
     ...registerHoldingsCommands({
       privacy: () => privacy,
