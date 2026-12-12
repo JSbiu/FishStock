@@ -36,6 +36,7 @@ import {
   holdingWeightPercent,
   holdingTreeContextValue,
   sortHoldings,
+  portfolioCoverage,
   summarizePortfolio,
   type HoldingDescriptionField,
   type HoldingDescriptionFields,
@@ -113,6 +114,7 @@ export type HoldingsTreeNode =
   | HoldingSummaryNode;
 
 export interface HoldingsTreeProviderOptions {
+  privacy?(): boolean;
   quoteOf(holding: Holding): Quote | undefined;
   providerNameOf(holding: Holding): string;
   /** 自选分组归属；省略时全部归入默认分组。 */
@@ -187,6 +189,9 @@ export class HoldingsTreeProvider implements TreeDataProvider<HoldingsTreeNode> 
   }
 
   public getTreeItem(element: HoldingsTreeNode): TreeItem {
+    if (this.options.privacy?.()) {
+      return new TreeItem('持仓已隐藏');
+    }
     if (element instanceof HoldingCashNode) {
       return this.cashItem(element.cash, element.summary);
     }
@@ -231,7 +236,7 @@ export class HoldingsTreeProvider implements TreeDataProvider<HoldingsTreeNode> 
   }
 
   public getChildren(element?: HoldingsTreeNode): HoldingsTreeNode[] {
-    if (element) {
+    if (element || this.options.privacy?.()) {
       return [];
     }
     const state = this.repository.getSnapshot();
@@ -320,10 +325,15 @@ export class HoldingsTreeProvider implements TreeDataProvider<HoldingsTreeNode> 
     } else if (summary.pricedItemCount === 0 && summary.itemCount > 0) {
       item.description = `部分行情 · 总资产 ${formatCompactMarketValue(summary.totalAssets ?? 0)} · 仓位 ${formatWeightPercent(summary.investedPercent)}`;
     } else {
-      const partial = summary.pricedItemCount < summary.itemCount ? '部分 · ' : '';
+      const partial = summary.pricedItemCount < summary.itemCount
+        ? `部分 ${summary.pricedItemCount}/${summary.itemCount} · `
+        : '';
       item.description = `${partial}${buildPortfolioSummarySegments(summary, {
         fields: this.fieldFlags,
       }).join(' · ')}`;
+    }
+    if (summary.staleItemCount) {
+      item.description = '含过期行情 · ' + item.description;
     }
     if (summary.hkdRate !== null) {
       const defaultLabel = summary.hkdRate === DEFAULT_HOLDING_HKD_RATE ? '（默认）' : '';
@@ -339,6 +349,8 @@ export class HoldingsTreeProvider implements TreeDataProvider<HoldingsTreeNode> 
     tooltip.supportThemeIcons = true;
     const modeLabel = element.summaryMode === 'tag' ? '标签' : '分组';
     tooltip.appendMarkdown(`$(pie-chart) **按${modeLabel}汇总**\n\n`);
+    tooltip.appendText(portfolioCoverage(summary));
+    tooltip.appendMarkdown('\n\n');
     if (element.breakdowns.length === 0) {
       tooltip.appendText('暂无可汇总持仓。');
     } else {

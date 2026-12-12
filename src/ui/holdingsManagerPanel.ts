@@ -246,7 +246,7 @@ function quoteFields(
     currency,
     quoteState: quote.state,
     quoteStateLabel: quoteStateLabelOf(quote),
-    dayChange: holdingDayChange(quote),
+    dayChange: quote.previousClose !== null && quote.previousClose > 0 ? holdingDayChange(quote) : null,
   };
 }
 
@@ -263,6 +263,7 @@ function quoteStateLabelOf(quote: Quote): string {
 }
 
 export class HoldingsManagerPanel implements Disposable {
+  private privacy = false;
   private panel: WebviewPanel | undefined;
   private draft: HoldingDraftInput[] | undefined;
   private cashDraft: CashBalance | undefined;
@@ -277,6 +278,17 @@ export class HoldingsManagerPanel implements Disposable {
   private saveError: string | undefined;
 
   public constructor(private readonly options: HoldingsManagerOptions) {}
+
+  public setPrivacy(enabled: boolean): void {
+    this.privacy = enabled;
+    if (this.webviewReady) {
+      void this.panel?.webview.postMessage({ type: 'privacy', enabled });
+    }
+  }
+
+  public get hasPendingEdits(): boolean {
+    return this.dirty || Boolean(this.saveOperation);
+  }
 
   public show(focus?: HoldingsManagerFocus): void {
     this.pendingFocus = focus;
@@ -426,6 +438,7 @@ export class HoldingsManagerPanel implements Disposable {
     this.pendingFocus = undefined;
     void panel.webview.postMessage({
       type: 'state',
+      privacy: this.privacy,
       rows: this.managerRows(),
       dirty: this.dirty,
       saving: Boolean(this.saveOperation),
@@ -844,7 +857,8 @@ export class HoldingsManagerPanel implements Disposable {
     if (choice === '保存') {
       const saved = await this.saveCurrentDraft();
       if (!saved) {
-        await window.showWarningMessage(`FishStock: ${this.saveError}`);
+        await window.showWarningMessage(this.privacy ? 'FishStock: 持仓保存失败'
+          : `FishStock: ${this.saveError}`);
         this.show();
       }
       return;
@@ -894,6 +908,7 @@ export class HoldingsManagerPanel implements Disposable {
   <style nonce="${nonce}">
     :root { color-scheme: light dark; }
     * { box-sizing: border-box; }
+    body.private > :not(#privacyNote), body:not(.private) > #privacyNote { display: none !important; }
     body { margin: 0; padding: 24px 28px 36px; color: var(--vscode-foreground); background: var(--vscode-editor-background); font-family: var(--vscode-font-family); font-size: var(--vscode-font-size); }
     button, input { font: inherit; }
     button { border: 1px solid var(--vscode-button-border, transparent); border-radius: 3px; padding: 6px 12px; color: var(--vscode-button-foreground); background: var(--vscode-button-background); cursor: pointer; }
@@ -918,6 +933,11 @@ export class HoldingsManagerPanel implements Disposable {
     .cash-field { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; color: var(--vscode-descriptionForeground); }
     .cash-field input[type="number"] { width: 112px; }
     .cash-field select { color: var(--vscode-input-foreground); background: var(--vscode-input-background); border: 1px solid var(--vscode-input-border, transparent); border-radius: 3px; padding: 6px 8px; font: inherit; }
+    .analysis { padding: 12px 16px; font-variant-numeric: tabular-nums; line-height: 1.8; }
+    .analysis summary { cursor: pointer; font-weight: 600; overflow-wrap: anywhere; }
+    .analysis p { margin: 6px 0; }
+    .analysis details { padding: 6px 0; border-top: 1px solid var(--vscode-panel-border); }
+    .analysis .entry { padding-left: 16px; overflow-wrap: anywhere; }
     .asset-note { flex: 1 1 100%; color: var(--vscode-descriptionForeground); font-size: 12px; line-height: 1.6; }
     .display-card { display: flex; align-items: flex-start; gap: 18px 28px; padding: 14px 16px; flex-wrap: wrap; }
     .display-copy { flex: 1 1 260px; display: flex; flex-direction: column; gap: 4px; }
@@ -995,7 +1015,8 @@ export class HoldingsManagerPanel implements Disposable {
     @media (max-width: 720px) { body { padding: 18px 14px 28px; } header { display: block; } .summary { margin-top: 8px; } .asset-stats { grid-template-columns: repeat(2, minmax(120px, 1fr)); } .field-order-list { flex-basis: 100%; } .search-row { flex-wrap: wrap; } #searchInput { flex-basis: 100%; } }
   </style>
 </head>
-<body>
+<body class="private">
+  <p id="privacyNote" role="status">持仓已隐藏。使用「FishStock: 切换持仓隐私模式」恢复显示。</p>
   <header>
     <div>
       <h1>持仓管理</h1>
@@ -1021,6 +1042,11 @@ export class HoldingsManagerPanel implements Disposable {
     </div>
     <div id="assetNote" class="asset-note">现金是手动余额，不参与浮动盈亏或当日盈亏；总资产 = 持仓市值 + 现金，单只占比按总资产计算。</div>
   </section>
+
+  <details class="card analysis" id="analysis" hidden>
+    <summary id="analysisTitle">持仓分析</summary>
+    <div id="analysisContent"></div>
+  </details>
 
   <section class="card display-card" aria-label="Holdings Tree View 描述字段">
     <div class="display-copy">
@@ -1330,7 +1356,7 @@ export class HoldingsManagerPanel implements Disposable {
 
       const hint = document.createElement('div');
       hint.className = 'adjust-hint';
-      hint.textContent = '加仓按数量加权摊薄平均成本；减仓只改数量、平均成本不变。已实现盈亏不计入，FishStock 不记录交易流水。';
+      hint.textContent = '现金余额需要手动调整。加仓按数量加权摊薄平均成本；减仓只改数量、平均成本不变。已实现盈亏不计入，FishStock 不记录交易流水。';
 
       const panelKeyDown = function (event) {
         if (event.key === 'Enter') {
@@ -1750,11 +1776,11 @@ export class HoldingsManagerPanel implements Disposable {
       return cash.currency === 'HKD' && hkdRate ? value * hkdRate : value;
     }
 
-    function portfolioSummary() {
+    function portfolioSummary(source = rows) {
       const cashAmount = parseCashAmount(cash.amount);
       const cashKnown = cashAmount !== null;
       const currencies = new Set();
-      rows.forEach(function (row) {
+      source.forEach(function (row) {
         currencies.add(row.currency === 'HKD' ? 'HKD' : 'CNY');
       });
       if (cashKnown && cashAmount > 0) {
@@ -1773,7 +1799,8 @@ export class HoldingsManagerPanel implements Disposable {
       let holdingsValue = 0;
       let pricedCount = 0;
       let pending = 0;
-      rows.forEach(function (row) {
+      const entries = [];
+      source.forEach(function (row) {
         const quantity = parseQuantity(row.quantity);
         const cost = parseCost(row.averageCost);
         const priced = Number.isFinite(row.currentPrice)
@@ -1786,7 +1813,12 @@ export class HoldingsManagerPanel implements Disposable {
         }
         pricedCount += 1;
         if (currency !== null) {
-          holdingsValue += convertAmount(row, quantity * row.currentPrice);
+          const value = convertAmount(row, quantity * row.currentPrice);
+          holdingsValue += value;
+          entries.push({
+            row, value, cost: convertAmount(row, quantity * cost),
+            day: Number.isFinite(row.dayChange) ? convertAmount(row, quantity * row.dayChange) : null
+          });
         }
       });
       const cashValue = currency === null || !cashKnown
@@ -1808,9 +1840,81 @@ export class HoldingsManagerPanel implements Disposable {
         totalAssets: totalAssets,
         investedPercent: investedPercent,
         cashPercent: cashPercent,
-        pricedCount: pricedCount,
+        entries, pricedCount: pricedCount,
         pending: pending
       };
+    }
+
+    function renderAnalysis(portfolio) {
+      const panel = document.getElementById('analysis');
+      const title = document.getElementById('analysisTitle');
+      const content = document.getElementById('analysisContent');
+      const expanded = new Set(Array.from(content.querySelectorAll('details[open]'), el => el.dataset.tag));
+      content.replaceChildren();
+      panel.hidden = !rows.length || portfolio.totalAssets === null;
+      if (panel.hidden) return;
+      const { entries, totalAssets, currency } = portfolio;
+      const byDay = entries.filter(item => item.day !== null).sort((a, b) => b.day - a.day);
+      const sum = (items, key) => items.reduce((total, item) => total + item[key], 0);
+      const weight = value => totalAssets > 0 ? formatNumber(value / totalAssets * 100, 2, 2) + '%' : '—';
+      const money = value => formatNumber(value, 2, 2) + ' ' + currency;
+      const today = items => items.length ? signedNumber(sum(items, 'day')) + ' ' + currency : '—';
+      const line = (parent, text, style = '') => {
+        const p = document.createElement('p');
+        p.textContent = text;
+        p.className = style;
+        parent.appendChild(p);
+      };
+      const stale = entries.filter(item => item.row.quoteState === 'stale').length;
+      title.textContent = '持仓分析 · 今日估算 ' + today(byDay) + ' · 今日盈亏 ' + byDay.length + '/' + rows.length
+        + ' · 市值 ' + entries.length + '/' + rows.length + (stale ? ' · 含过期行情 ' + stale + ' 只' : '');
+      if (!entries.length) {
+        line(content, '等待有效行情与完整的持仓数量、成本。');
+        return;
+      }
+      const best = byDay[0];
+      const worst = byDay[byDay.length - 1];
+      const contribution = item => item.row.name + ' ' + signedNumber(item.day) + ' ' + currency;
+      line(content, [
+        '上涨 ' + byDay.filter(item => item.day > 0).length,
+        '下跌 ' + byDay.filter(item => item.day < 0).length,
+        '平盘 ' + byDay.filter(item => item.day === 0).length,
+        best && best.day > 0 && '最大正贡献 ' + contribution(best),
+        worst && worst.day < 0 && '最大负贡献 ' + contribution(worst)
+      ].filter(Boolean).join(' · '));
+      const ranked = entries.slice().sort((a, b) => b.value - a.value);
+      line(content, [1, 3, 5].filter(n => n <= ranked.length)
+        .map(n => '前 ' + n + ' 大持仓 ' + weight(sum(ranked.slice(0, n), 'value'))).join(' · '));
+      const share = matches => weight(sum(entries.filter(item => matches(item.row)), 'value'));
+      line(content, 'A 股 ' + share(row => row.kind === 'stock' && row.market === 'CN')
+        + ' · 港股 ' + share(row => row.market === 'HK') + ' · 境内 ETF ' + share(row => row.kind === 'fund')
+        + ' · 现金 ' + weight(portfolio.cashValue));
+      line(content, '按当前表格估算，占比以可用市值加现金为分母。展开标签可查看每只持仓的今日贡献。', 'muted');
+      const tags = new Map();
+      for (const item of entries) {
+        const tag = String(item.row.tag ?? '').trim() || '未标注';
+        if (!tags.has(tag)) tags.set(tag, []);
+        tags.get(tag).push(item);
+      }
+      const names = Array.from(tags.keys()).sort((a, b) => Number(a === '未标注') - Number(b === '未标注'));
+      for (const tag of names) {
+        const items = tags.get(tag);
+        const value = sum(items, 'value');
+        const cost = sum(items, 'cost');
+        const daily = items.filter(item => item.day !== null);
+        const section = document.createElement('details');
+        section.dataset.tag = tag;
+        section.open = expanded.has(tag);
+        const label = document.createElement('summary');
+        label.textContent = tag + ' · ' + money(value) + ' · 仓位 ' + weight(value)
+          + ' · 浮盈 ' + signedPercent((value - cost) / cost * 100)
+          + ' · 今日 ' + today(daily) + ' (' + daily.length + '/' + items.length + ')';
+        section.appendChild(label);
+        for (const item of items) {
+          line(section, item.row.name + ' · ' + money(item.value) + ' · 今日 ' + today(item.day === null ? [] : [item]), 'entry');
+        }
+        content.appendChild(section);
+      }
     }
 
     function updateWeightCells(summary) {
@@ -1868,6 +1972,7 @@ export class HoldingsManagerPanel implements Disposable {
           : '总资产 = 持仓市值 + 现金；现金不参与浮动盈亏或当日盈亏。';
       }
       updateWeightCells(summaryValue);
+      renderAnalysis(summaryValue);
     }
 
     function renderRows(focus) {
@@ -1920,6 +2025,7 @@ export class HoldingsManagerPanel implements Disposable {
         tagInput.setAttribute('aria-label', row.name + ' 标签');
         tagInput.addEventListener('input', function () {
           row.tag = tagInput.value;
+          renderAnalysis(portfolioSummary());
           markDirty();
         });
         tagCell.appendChild(tagInput);
@@ -2347,6 +2453,7 @@ export class HoldingsManagerPanel implements Disposable {
     }
     saveButton.addEventListener('click', requestSave);
     window.addEventListener('keydown', function (event) {
+      if (document.body.classList.contains('private')) return;
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
         event.preventDefault();
         requestSave();
@@ -2356,11 +2463,16 @@ export class HoldingsManagerPanel implements Disposable {
     window.addEventListener('message', function (event) {
       const message = event.data;
       if (!message || typeof message.type !== 'string') return;
+      if (message.type === 'privacy') {
+        document.body.classList.toggle('private', message.enabled);
+        return;
+      }
       if (message.type === 'focus') {
         focusInput(message.focus);
         return;
       }
       if (message.type === 'state') {
+        document.body.classList.toggle('private', message.privacy);
         closeAdjustPanel();
         rows = Array.isArray(message.rows) ? message.rows : [];
         dirty = Boolean(message.dirty);
@@ -2407,6 +2519,12 @@ export class HoldingsManagerPanel implements Disposable {
         adjustCanApply = Boolean(message.ok);
         preview.classList.toggle('is-error', !message.ok);
         preview.textContent = adjustPreviewText(message);
+        if (message.ok) {
+          const projected = portfolioSummary(rows.flatMap(row => row.symbol !== message.symbol
+            ? [row] : message.cleared ? [] : [{ ...row, quantity: message.quantity, averageCost: message.averageCost }]));
+          const percent = projected.pending ? null : projected.investedPercent;
+          preview.textContent += ' · 现金不变时总仓位 ' + (percent === null ? '—' : formatNumber(percent, 2, 2) + '%');
+        }
         const applyButton = preview.parentElement.querySelector('.adjust-actions button');
         if (applyButton) applyButton.disabled = !message.ok || busy || saving;
         return;

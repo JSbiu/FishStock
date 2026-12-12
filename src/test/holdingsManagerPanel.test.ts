@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import test from 'node:test';
-import { runInNewContext } from 'node:vm';
+import { runInNewContext, Script } from 'node:vm';
 import { HoldingsRepository } from '../storage/holdingsRepository';
 import type { Quote } from '../domain/models';
 import {
@@ -130,6 +130,60 @@ async function managerHarness(
     },
   };
 }
+
+test('privacy starts masked and toggles without replacing an unsaved draft', async () => {
+  const harness = await managerHarness();
+  assert.match(harness.html(), /<body class="private">/);
+  await harness.send({ type: 'draftChanged', rows: [{ id: 'hk', quantity: 112, averageCost: 420 }] });
+  harness.manager.setPrivacy(true);
+  assert.equal(harness.messages.at(-1)?.enabled, true);
+  harness.manager.setPrivacy(false);
+  assert.equal(harness.manager.hasPendingEdits, true);
+  assert.equal(harness.messages.at(-1)?.enabled, false);
+  assert.ok(harness.messages.every((message) => message.type === 'privacy'));
+});
+
+test('analysis uses draft values, converted cash and available daily contributions', async () => {
+  const html = (await managerHarness()).html();
+  const script = html.slice(html.indexOf('const vscode = acquireVsCodeApi()'), html.indexOf('</script>'));
+  new Script(script);
+  const functions = [
+    ['formatNumber', 'cashValidationError'], ['convertAmount', 'displayCurrency'],
+    ['signedNumber', 'toneCell'], ['convertCashAmount', 'updateWeightCells'],
+  ].map(([start, end]) => script.slice(script.indexOf('function ' + start + '('),
+    script.indexOf('function ' + end + '('))).join('\n');
+  class Element {
+    public textContent = '';
+    public dataset = {};
+    public children: Element[] = [];
+    public querySelectorAll(): Element[] { return []; }
+    public replaceChildren(): void { this.children = []; }
+    public appendChild(child: Element): void { this.children.push(child); }
+  }
+  const content = new Element();
+  const title = new Element();
+  const panel = { hidden: false };
+  const document = {
+    createElement: () => new Element(),
+    getElementById: (id: string) => id === 'analysisContent' ? content : id === 'analysis' ? panel : title,
+  };
+  const row = { quantity: 10, averageCost: 8, currentPrice: 10, name: '银行', currency: 'CNY',
+    market: 'CN', kind: 'stock', tag: '核心', dayChange: 1 };
+  const rows = [row, { ...row, market: 'HK', name: '港股', currency: 'HKD', dayChange: -1 },
+    { ...row, kind: 'fund', tag: '', dayChange: null }, { ...row, currentPrice: null }];
+  const context = { document, rows, cash: { amount: 25, currency: 'HKD' }, hkdRate: 0.8 };
+  const render = functions + '\nrenderAnalysis(portfolioSummary());';
+  runInNewContext(render, context);
+  assert.match(title.textContent, /今日估算 \+2.00 CNY.*2\/4.*3\/4/);
+  const output = JSON.stringify(content);
+  assert.match(output, /最大负贡献 港股 -8.00/);
+  assert.match(output, /前 3 大持仓 93.33%/);
+  assert.match(output, /核心 · 180.00 CNY · 仓位 60.00%/);
+  assert.match(output, /未标注/);
+  runInNewContext(render, { ...context, hkdRate: null });
+  assert.equal(panel.hidden, true);
+  assert.equal(content.children.length, 0);
+});
 
 test('quote updates always carry the current rate, including explicit null', async () => {
   const harness = await managerHarness();

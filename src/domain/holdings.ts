@@ -46,6 +46,8 @@ export interface HoldingSummary {
 
 /** 账户级汇总：持仓市值与现金共同构成总资产，盈亏仍只统计持仓。 */
 export interface PortfolioSummary extends HoldingSummary {
+  dayItemCount: number;
+  staleItemCount: number;
   cash: CashBalance;
   cashValue: number | null;
   totalAssets: number | null;
@@ -193,17 +195,26 @@ export function summarizePortfolio(
         ? [...currencies][0]
         : null;
   let pricedItemCount = 0;
+  let dayItemCount = 0;
+  let staleItemCount = 0;
   let costValue = 0;
   let marketValue = 0;
   let profit = 0;
   let dayProfit: number | null = null;
   let dayProfitBase = 0;
   for (const holding of holdings) {
-    const metrics = calculateHoldingMetrics(holding, quoteOf(holding), now);
+    const quote = quoteOf(holding);
+    const metrics = calculateHoldingMetrics(holding, quote, now);
     if (!metrics) {
       continue;
     }
     pricedItemCount += 1;
+    if (quote?.state === 'stale') {
+      staleItemCount += 1;
+    }
+    if (metrics.dayProfit !== null && metrics.previousValue !== null) {
+      dayItemCount += 1;
+    }
     if (currency === null) {
       continue;
     }
@@ -237,6 +248,8 @@ export function summarizePortfolio(
     hkdRate: hasHkd ? rate : null,
     itemCount: holdings.length,
     pricedItemCount,
+    dayItemCount,
+    staleItemCount,
     costValue: currency === null ? null : costValue,
     marketValue: currency === null ? null : marketValue,
     profit: currency === null ? null : profit,
@@ -285,6 +298,12 @@ export function summarizeHoldings(
     dayProfit: summary.dayProfit,
     dayProfitPercent: summary.dayProfitPercent,
   };
+}
+
+export function portfolioCoverage(summary: PortfolioSummary): string {
+  const { pricedItemCount, dayItemCount, itemCount, staleItemCount } = summary;
+  return `市值 ${pricedItemCount}/${itemCount} · 今日盈亏 ${dayItemCount}/${itemCount}`
+    + (staleItemCount ? ` · 含过期行情 ${staleItemCount} 只` : '');
 }
 
 export function holdingWeightPercent(
@@ -554,7 +573,9 @@ export function buildPortfolioSummarySegments(
     segments.push(
       suspended
         ? '停牌'
-        : formatDayCell(summary.dayProfit, summary.dayProfitPercent),
+        : formatDayCell(summary.dayProfit, summary.dayProfitPercent)
+          + (summary.dayItemCount > 0 && summary.dayItemCount < summary.itemCount
+            ? ` [${summary.dayItemCount}/${summary.itemCount}]` : ''),
     );
   }
   return segments;

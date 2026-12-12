@@ -77,6 +77,14 @@ test('applies the 2027 mainland calendar derived from the State Council schedule
   assert.equal(isTradingDay('CN', at('2027-01-02')), false);
 });
 
+test('keeps 2027 makeup weekends closed for mainland stocks and futures', () => {
+  for (const day of ['01-31', '02-14', '05-08', '09-26', '10-09']) {
+    for (const market of ['CN', 'CNF'] as const) {
+      assert.equal(isTradingDay(market, at('2027-' + day)), false);
+    }
+  }
+});
+
 test('does not guess mainland trading days after the verified calendar ends', () => {
   assert.equal(isTradingDay('CN', at('2028-01-03')), false);
   assert.equal(isTradingDay('CNF', at('2028-01-03')), false);

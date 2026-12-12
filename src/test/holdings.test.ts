@@ -141,6 +141,17 @@ test('summarizes only priced holdings', () => {
   });
 });
 
+test('counts market and daily coverage separately including stale and suspended holdings', () => {
+  const rows = ['live', 'stale', 'suspended', 'missing'].map((id) => ({ ...holding, id }));
+  const summary = summarizePortfolio(rows, undefined, ({ id }) => id === 'missing'
+    ? undefined
+    : { ...sameDayQuote(1500, id === 'stale' ? 'stale' : 'live'), suspended: id === 'suspended' }, NOW);
+  assert.equal(summary.pricedItemCount, 3);
+  assert.equal(summary.dayItemCount, 2);
+  assert.equal(summary.staleItemCount, 1);
+  assert.equal(summary.dayProfit, 4000);
+});
+
 test('computes day profit from a quote that belongs to the current trading day', () => {
   assert.equal(holdingDayChange(sameDayQuote(1_500, 'live'), NOW), 20);
   assert.equal(
