@@ -2,7 +2,7 @@
   "name": "fish-stock",
   "displayName": "FishStock",
   "description": "轻量、安静、本地优先的股票、ETF、期货与持仓行情插件",
-  "version": "0.8.9",
+  "version": "0.9.0",
   "publisher": "jsbiu",
   "private": true,
   "author": {
@@ -841,7 +841,7 @@
             "dayProfit": {
               "type": "boolean",
               "default": true,
-              "description": "当日盈亏（金额后括号内为相对昨昨收的百分比）。"
+              "description": "当日盈亏（金额后括号内为相对昨收的百分比）。"
             }
           },
           "default": {
