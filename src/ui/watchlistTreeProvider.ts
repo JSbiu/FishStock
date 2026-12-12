@@ -9,7 +9,7 @@ import {
 } from 'vscode';
 import type { ColorConvention } from '../config';
 import type { Quote, Stock, WatchGroup } from '../domain/models';
-import { quoteDisplayKind } from '../domain/quotePresentation';
+import { quoteDisplayKind, quoteOverview } from '../domain/quotePresentation';
 import { applyViewOptions, type ViewMode } from '../domain/viewOptions';
 import type { QuoteService } from '../data/quoteService';
 import type { WatchlistRepository } from '../storage/watchlistRepository';
@@ -160,7 +160,12 @@ export class WatchlistTreeProvider implements TreeDataProvider<FishTreeNode> {
       );
       item.id = `group:${element.group.id}`;
       item.contextValue = this.options.groupContextValue ?? 'fishStock.group';
-      item.description = `${element.group.stocks.length}`;
+      const stocks = element.group.stocks;
+      const overview = quoteOverview(stocks.map((stock) => ({
+        stock, quote: this.quotes.get(stock.symbol),
+      })));
+      item.description = stocks.length ? overview.text : '0';
+      item.tooltip = overview.detail;
       item.iconPath = new ThemeIcon(element.group.collapsed ? 'folder' : 'folder-opened');
       return item;
     }
