@@ -318,6 +318,15 @@
         "icon": "$(add)"
       },
       {
+        "command": "fishStock.toggleHoldingsPrivacy",
+        "title": "FishStock: 切换持仓隐私模式",
+        "icon": "$(eye-closed)"
+      },
+      {
+        "command": "fishStock.selectHoldingsPreset",
+        "title": "FishStock: 持仓展示预设"
+      },
+      {
         "command": "fishStock.manageHoldings",
         "title": "FishStock: 管理持仓",
         "icon": "$(edit)"
@@ -556,6 +565,16 @@
           "command": "fishStock.editHoldingCash",
           "when": "view == fishStock.holdings",
           "group": "navigation@4"
+        },
+        {
+          "command": "fishStock.toggleHoldingsPrivacy",
+          "when": "view == fishStock.holdings",
+          "group": "navigation@0"
+        },
+        {
+          "command": "fishStock.selectHoldingsPreset",
+          "when": "view == fishStock.holdings",
+          "group": "2_view@4"
         },
         {
           "command": "fishStock.selectHoldingsSort",

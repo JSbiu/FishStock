@@ -2,11 +2,12 @@ import type { StateStore } from './watchlistRepository';
 
 const STORAGE_KEY = 'fishStock.statusBarDisplay.v1';
 
-export type StatusBarDisplayMode = 'quotes' | 'holdings';
+export type StatusBarDisplayMode = 'quotes' | 'holdings' | 'fixed' | 'overview' | 'daily' | 'portfolio';
 
 export interface StatusBarDisplayState {
   version: 1;
   mode: StatusBarDisplayMode;
+  fixedKey?: string;
 }
 
 export function parseStatusBarDisplayState(value: unknown): StatusBarDisplayState {
@@ -16,9 +17,15 @@ export function parseStatusBarDisplayState(value: unknown): StatusBarDisplayStat
     'version' in value &&
     value.version === 1 &&
     'mode' in value &&
-    (value.mode === 'quotes' || value.mode === 'holdings')
+    (value.mode === 'quotes' || value.mode === 'holdings' || value.mode === 'overview'
+      || value.mode === 'daily' || value.mode === 'portfolio')
   ) {
     return { version: 1, mode: value.mode };
+  }
+  if (typeof value === 'object' && value !== null && 'version' in value && value.version === 1
+    && 'mode' in value && value.mode === 'fixed' && 'fixedKey' in value
+    && typeof value.fixedKey === 'string' && value.fixedKey.length > 0) {
+    return { version: 1, mode: 'fixed', fixedKey: value.fixedKey };
   }
   return { version: 1, mode: 'quotes' };
 }
@@ -42,14 +49,22 @@ export class StatusBarDisplayStore {
     return this.state.mode;
   }
 
-  public async setMode(mode: StatusBarDisplayMode): Promise<void> {
+  public getFixedKey(): string | undefined {
+    return this.state?.fixedKey;
+  }
+
+  public async setMode(mode: StatusBarDisplayMode, fixedKey?: string): Promise<void> {
     if (!this.state) {
       throw new Error('StatusBarDisplayStore 必须先调用 load()');
     }
-    if (this.state.mode === mode) {
+    if (mode === 'fixed' && !fixedKey) {
+      throw new Error('请选择固定标的');
+    }
+    if (this.state.mode === mode && this.state.fixedKey === fixedKey) {
       return;
     }
-    this.state = { version: 1, mode };
-    await this.store.update(STORAGE_KEY, this.state);
+    const next = { version: 1 as const, mode, ...(fixedKey ? { fixedKey } : {}) };
+    await this.store.update(STORAGE_KEY, next);
+    this.state = next;
   }
 }

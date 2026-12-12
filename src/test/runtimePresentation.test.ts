@@ -15,6 +15,7 @@ import type {
   HoldingSortState,
 } from '../domain/holdings';
 import type { ColorConvention } from '../config';
+import type { StatusBarDisplayMode } from '../storage/statusBarDisplayStore';
 import type { ViewMode } from '../domain/viewOptions';
 
 class FakeTreeItem {
@@ -619,7 +620,8 @@ test('status bar gives suspension priority in quote and holding modes', () => {
   type StatusController = {
     setSources(sources: unknown[]): void;
     setHoldingSource(source: unknown): void;
-    setMode(mode: 'quotes' | 'holdings'): void;
+    setMode(mode: StatusBarDisplayMode, key?: string): void;
+    setPrivacy(enabled: boolean): void;
     dispose(): void;
   };
   const module = loadUiModule(
@@ -685,6 +687,21 @@ test('status bar gives suspension priority in quote and holding modes', () => {
     openCommand: 'fishStock.openHoldings',
   });
   assert.match(item.text, /\$\(pulse\).*\+100\.00 CNY/);
+  controller.setMode('portfolio');
+  assert.match(item.text, /浮盈 \+11.11% · 仓位 100.00%/);
+  controller.setPrivacy(true);
+  assert.doesNotMatch(item.text + String(item.tooltip), /浦发|11\.11|100/);
+  controller.setMode('daily');
+  assert.match(item.text, /已隐藏/);
+  controller.setPrivacy(false);
+  assert.match(item.text, /今日 —/);
+  controller.setMode('overview');
+  assert.match(item.text, /↑1/);
+  controller.setSources([{ ...source, isGroupIncluded: () => false }]);
+  controller.setMode('fixed', 'stock:600000.SH');
+  assert.match(item.text, /浦发银行/);
+  controller.setSources([]);
+  assert.equal(item.command, 'fishStock.selectStatusBarMode');
   controller.dispose();
 });
 

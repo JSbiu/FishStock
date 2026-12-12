@@ -301,14 +301,17 @@ export async function activate(context: ExtensionContext): Promise<void> {
     },
     viewOptions.getSnapshot().fund,
   );
+  const privacyKey = 'fishStock.holdingsPrivacy';
+  let privacy = context.globalState.get<boolean>(privacyKey) === true;
   const refreshHoldingDecorations = (): void => {
-    stockTreeProvider.setHoldingKeys(() => holdingSymbolSetOf(holdingsRepository, 'stock'));
-    fundTreeProvider.setHoldingKeys(() => holdingSymbolSetOf(holdingsRepository, 'fund'));
+    stockTreeProvider.setHoldingKeys(() => privacy ? new Set() : holdingSymbolSetOf(holdingsRepository, 'stock'));
+    fundTreeProvider.setHoldingKeys(() => privacy ? new Set() : holdingSymbolSetOf(holdingsRepository, 'fund'));
   };
   refreshHoldingDecorations();
   const holdingsTreeProvider = new HoldingsTreeProvider(
     holdingsRepository,
     {
+      privacy: () => privacy,
       quoteOf: holdingQuote,
       providerNameOf: holdingProviderName,
       groupOf: (holding) => holdingGroupAssignment(
@@ -358,6 +361,10 @@ export async function activate(context: ExtensionContext): Promise<void> {
   };
   const updateHoldingsMessage = (): void => {
     const snapshot = holdingsRepository.getSnapshot();
+    if (privacy) {
+      holdingsTreeView.message = '持仓已隐藏。点击标题栏眼睛图标恢复显示。';
+      return;
+    }
     holdingsTreeView.message = snapshot.holdings.length === 0
       && (snapshot.cash?.amount ?? 0) <= 0
       ? '暂无持仓。使用 + 添加 A 股、港股或境内 ETF。'
@@ -368,7 +375,9 @@ export async function activate(context: ExtensionContext): Promise<void> {
   const statusBar = new StatusBarController(
     config.rotationIntervalMs,
     statusBarDisplay.getMode(),
+    statusBarDisplay.getFixedKey(),
   );
+  statusBar.setPrivacy(privacy);
   let stockRefreshState: DiagnosticRefreshState = 'not-run';
   let stockRefreshAt: string | undefined;
   let fundRefreshState: DiagnosticRefreshState = 'not-run';
@@ -422,6 +431,7 @@ export async function activate(context: ExtensionContext): Promise<void> {
       },
     ]);
     statusBar.setHoldingSource({
+      hkdRate: readHoldingHkdRate(),
       state: holdingsRepository.getSnapshot(),
       quoteOf: holdingQuote,
       providerNameOf: holdingProviderName,
@@ -863,6 +873,7 @@ export async function activate(context: ExtensionContext): Promise<void> {
     },
   });
   holdingsManagerRef.current = holdingsManager;
+  holdingsManager.setPrivacy(privacy);
 
   context.subscriptions.push(
     output,
@@ -881,6 +892,15 @@ export async function activate(context: ExtensionContext): Promise<void> {
     sessionMonitors.stock,
     sessionMonitors.fund,
     sessionMonitors.futures,
+    commands.registerCommand('fishStock.toggleHoldingsPrivacy', async () => {
+      privacy = !privacy;
+      holdingsManager.setPrivacy(privacy);
+      statusBar.setPrivacy(privacy);
+      updateHoldingsMessage();
+      holdingsTreeProvider.refresh();
+      refreshHoldingDecorations();
+      await context.globalState.update(privacyKey, privacy);
+    }),
     commands.registerCommand('fishStock.copyDiagnostics', async () => {
       await env.clipboard.writeText(diagnosticReport());
       window.setStatusBarMessage('FishStock: 已复制脱敏诊断信息', 3_000);
@@ -936,34 +956,40 @@ export async function activate(context: ExtensionContext): Promise<void> {
     }),
     commands.registerCommand(SELECT_STATUS_BAR_MODE_COMMAND, async () => {
       const current = statusBarDisplay.getMode();
-      const picked = await window.showQuickPick([
-        {
-          label: '行情轮播',
-          description: `显示已选择的 Stock、Fund 与 Futures 分组${current === 'quotes' ? '（当前）' : ''}`,
-          mode: 'quotes' as const,
-        },
-        {
-          label: '持仓收益',
-          description: `逐项显示本地持仓的浮动盈亏${current === 'holdings' ? '（当前）' : ''}`,
-          mode: 'holdings' as const,
-        },
-      ], {
+      const choices = [
+        { label: '行情轮播', mode: 'quotes', detail: '逐只展示所选分组' },
+        { label: '固定标的', mode: 'fixed', detail: '从全部自选中选择一只，再次选择可更换' },
+        { label: '自选涨跌概览', mode: 'overview', detail: '统计参与轮播的分组' },
+        { label: '持仓收益', mode: 'holdings', detail: '逐只展示浮动盈亏' },
+        { label: '今日盈亏', mode: 'daily', detail: '按当前持仓数量估算' },
+        { label: '持仓总览', mode: 'portfolio', detail: '浮动收益率和总仓位' },
+      ] as const;
+      const picked = await window.showQuickPick(choices.map((choice) => ({
+        ...choice, description: choice.mode === current ? '当前' : '',
+      })), {
         title: '选择状态栏显示模式',
-        placeHolder: 'FishStock 始终只使用一个状态栏项目',
       });
-      if (!picked || picked.mode === current) {
+      if (!picked) {
         return;
       }
-      await statusBarDisplay.setMode(picked.mode);
-      statusBar.setMode(picked.mode);
-      window.setStatusBarMessage(
-        picked.mode === 'holdings'
-          ? 'FishStock: 状态栏已切换为持仓收益'
-          : 'FishStock: 状态栏已切换为行情轮播',
-        2_500,
-      );
+      let key: string | undefined;
+      if (picked.mode === 'fixed') {
+        const items = statusBar.fixedChoices();
+        if (items.length === 0) {
+          window.setStatusBarMessage('FishStock: 请先添加自选', 2500);
+          return;
+        }
+        key = (await window.showQuickPick(items, { title: '固定一个自选标的' }))?.key;
+        if (!key) {
+          return;
+        }
+      }
+      await statusBarDisplay.setMode(picked.mode, key);
+      statusBar.setMode(picked.mode, key);
+      window.setStatusBarMessage('FishStock: ' + picked.label, 2500);
     }),
     ...registerHoldingsCommands({
+      privacy: () => privacy,
       repository: holdingsRepository,
       openManager: (focus) => holdingsManager.show(focus),
       refresh: refreshHoldings,
@@ -1083,7 +1109,7 @@ export async function activate(context: ExtensionContext): Promise<void> {
         return;
       }
       holdingsTreeProvider.setHkdRate(readHoldingHkdRate());
-      holdingsManager.updateQuotes();
+      updateStatusBar();
     }),
     workspace.onDidChangeConfiguration((event) => {
       if (!event.affectsConfiguration('fishStock.holdings.summaryMode')) {

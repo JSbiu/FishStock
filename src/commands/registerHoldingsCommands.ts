@@ -28,6 +28,7 @@ import type { HoldingsManagerFocus } from '../ui/holdingsManagerPanel';
 import type { HoldingsTreeProvider, HoldingNode } from '../ui/holdingsTreeProvider';
 
 export interface HoldingsCommandOptions {
+  privacy(): boolean;
   repository: HoldingsRepository;
   openManager(focus?: HoldingsManagerFocus): void;
   refresh(manual: boolean): Promise<void>;
@@ -97,12 +98,23 @@ export function registerHoldingsCommands(
     }
   };
 
+  const hidden = (): boolean => {
+    if (!options.privacy()) {
+      return false;
+    }
+    window.setStatusBarMessage('FishStock: 请先关闭持仓隐私模式', 2500);
+    return true;
+  };
+
   // 手动顺序只在「默认顺序」下有意义：其他排序维度会把手动顺序覆盖掉，
   // 此时调整不会有任何可见变化，因此直接挡掉而不是静默失败。
   const moveHolding = async (
     node: HoldingNode | undefined,
     delta: -1 | 1,
   ): Promise<void> => {
+    if (hidden()) {
+      return;
+    }
     if (options.viewOptions.getSnapshot().holdingsSort !== 'manual') {
       await window.showInformationMessage(
         'FishStock: 手动调整顺序只在「默认顺序」下可用，请先切回默认顺序。',
@@ -129,6 +141,9 @@ export function registerHoldingsCommands(
     }),
 
     commands.registerCommand('fishStock.editHolding', async (node?: HoldingNode) => {
+      if (hidden()) {
+        return;
+      }
       const holding = await chooseHolding(options.repository, node);
       if (!holding) {
         return;
@@ -141,6 +156,9 @@ export function registerHoldingsCommands(
     }),
 
     commands.registerCommand('fishStock.removeHolding', async (node?: HoldingNode) => {
+      if (hidden()) {
+        return;
+      }
       const holding = await chooseHolding(options.repository, node);
       if (!holding) {
         return;
@@ -164,6 +182,9 @@ export function registerHoldingsCommands(
     }),
 
     commands.registerCommand('fishStock.clearHoldings', async () => {
+      if (hidden()) {
+        return;
+      }
       const count = options.repository.getSnapshot().holdings.length;
       if (count === 0) {
         await window.showInformationMessage('FishStock: 持仓已经是空的');
@@ -272,6 +293,22 @@ export function registerHoldingsCommands(
       await moveHolding(node, 1);
     }),
 
+    commands.registerCommand('fishStock.selectHoldingsPreset', async () => {
+      const picked = await window.showQuickPick([
+        { label: '精简', description: '浮动盈亏、当日盈亏', weight: false, details: false },
+        { label: '标准', description: '仓位、浮动盈亏、当日盈亏', weight: true, details: false },
+        { label: '详细', description: '全部五项', weight: true, details: true },
+      ], { title: '持仓展示预设 · 保留字段顺序' });
+      if (picked) {
+        await handle(async () => {
+          await workspace.getConfiguration('fishStock.holdings').update('treeViewFields', {
+            quantity: picked.details, marketValue: picked.details, weight: picked.weight,
+            profit: true, dayProfit: true,
+          }, ConfigurationTarget.Global);
+        });
+      }
+    }),
+
     commands.registerCommand('fishStock.selectHoldingsTreeViewFields', async () => {
       const config = workspace.getConfiguration('fishStock.holdings');
       const current = readHoldingDescriptionFields();
@@ -330,6 +367,9 @@ export function registerHoldingsCommands(
     }),
 
     commands.registerCommand('fishStock.openHoldingQuote', async (node?: HoldingNode) => {
+      if (hidden()) {
+        return;
+      }
       if (!node) {
         await window.showInformationMessage('FishStock: 请点击持仓条目打开行情页面');
         return;

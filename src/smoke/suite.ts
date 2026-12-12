@@ -40,6 +40,8 @@ const REQUIRED_COMMANDS = [
   'fishStock.openHoldings',
   'fishStock.selectHoldingsSummaryMode',
   'fishStock.selectStatusBarMode',
+  'fishStock.toggleHoldingsPrivacy',
+  'fishStock.selectHoldingsPreset',
 ] as const;
 
 export async function run(): Promise<void> {

@@ -4,8 +4,15 @@ import {
   type Disposable,
   type StatusBarItem,
 } from 'vscode';
-import { calculateHoldingMetrics } from '../domain/holdings';
-import { quoteDisplayKind } from '../domain/quotePresentation';
+import {
+  calculateHoldingMetrics,
+  DEFAULT_HOLDING_HKD_RATE,
+  formatSignedPercent,
+  formatWeightPercent,
+  portfolioCoverage,
+  summarizePortfolio,
+} from '../domain/holdings';
+import { quoteDisplayKind, quoteOverview } from '../domain/quotePresentation';
 import type {
   Holding,
   HoldingsState,
@@ -79,6 +86,9 @@ function holdingDisplayText(holding: Holding, quote: Quote | undefined): string 
 
 export class StatusBarController implements Disposable {
   private readonly item: StatusBarItem;
+  private allEntries: QuoteStatusBarEntry[] = [];
+  private holdingSource?: HoldingStatusBarSource;
+  private privacy = false;
   private quoteEntries: QuoteStatusBarEntry[] = [];
   private holdingEntries: HoldingStatusBarEntry[] = [];
   private quoteIndex = 0;
@@ -89,6 +99,7 @@ export class StatusBarController implements Disposable {
   public constructor(
     private rotationIntervalMs: number,
     private mode: StatusBarDisplayMode = 'quotes',
+    private fixedKey?: string,
   ) {
     this.item = window.createStatusBarItem(StatusBarAlignment.Left, 10);
     this.item.name = 'FishStock 行情与持仓';
@@ -101,14 +112,15 @@ export class StatusBarController implements Disposable {
   public setSources(sources: readonly StatusBarSource[]): void {
     const currentKey = this.quoteEntries[this.quoteIndex]?.key;
     let includedGroupCount = 0;
-    this.quoteEntries = sources.flatMap((source) =>
+    this.allEntries = sources.flatMap((source) =>
       source.state.groups.flatMap((group) => {
-        if (!source.isGroupIncluded(group.id)) {
-          return [];
+        const included = source.isGroupIncluded(group.id);
+        if (included) {
+          includedGroupCount++;
         }
-        includedGroupCount += 1;
         return group.stocks.map((stock) => ({
-          key: `${source.kind}:${stock.id}`,
+          key: `${source.kind}:${stock.symbol}`,
+          included,
           stock,
           quotes: source.quotes,
           providerName: source.providerName,
@@ -116,6 +128,7 @@ export class StatusBarController implements Disposable {
         }));
       }),
     );
+    this.quoteEntries = this.allEntries.filter((entry) => entry.included);
     this.hasIncludedQuoteGroups = includedGroupCount > 0;
     const currentIndex = currentKey
       ? this.quoteEntries.findIndex((entry) => entry.key === currentKey)
@@ -129,6 +142,7 @@ export class StatusBarController implements Disposable {
   }
 
   public setHoldingSource(source: HoldingStatusBarSource): void {
+    this.holdingSource = source;
     const currentKey = this.holdingEntries[this.holdingIndex]?.key;
     this.holdingEntries = source.state.holdings.map((holding) => ({
       key: `holding:${holding.id}`,
@@ -148,7 +162,21 @@ export class StatusBarController implements Disposable {
     this.render();
   }
 
-  public setMode(mode: StatusBarDisplayMode): void {
+  public fixedChoices(): { label: string; description: string; key: string }[] {
+    return this.allEntries.map(({ key, stock }) => ({
+      key,
+      label: stock.name ?? stock.symbol,
+      description: stock.symbol + (key === this.fixedKey ? '（当前）' : ''),
+    }));
+  }
+
+  public setPrivacy(enabled: boolean): void {
+    this.privacy = enabled;
+    this.render();
+  }
+
+  public setMode(mode: StatusBarDisplayMode, fixedKey?: string): void {
+    this.fixedKey = fixedKey;
     this.mode = mode;
     this.render();
   }
@@ -183,6 +211,25 @@ export class StatusBarController implements Disposable {
   }
 
   private render(): void {
+    if (this.privacy && ['holdings', 'daily', 'portfolio'].includes(this.mode)) {
+      this.item.text = '$(eye-closed) 持仓已隐藏';
+      this.item.tooltip = '隐私模式已开启';
+      this.item.command = 'fishStock.openHoldings';
+      return;
+    }
+    if (this.mode === 'daily' || this.mode === 'portfolio') {
+      this.renderPortfolio();
+      return;
+    }
+    if (this.mode === 'overview' && this.quoteEntries.length) {
+      const overview = quoteOverview(this.quoteEntries.map(({ stock, quotes }) => ({
+        stock, quote: quotes.get(stock.symbol),
+      })));
+      this.item.text = overview.text;
+      this.item.tooltip = '所选自选分组\n' + overview.detail;
+      this.item.command = SELECT_GROUPS_COMMAND;
+      return;
+    }
     if (this.mode === 'holdings') {
       this.renderHolding();
       return;
@@ -190,8 +237,49 @@ export class StatusBarController implements Disposable {
     this.renderQuote();
   }
 
+  private renderPortfolio(): void {
+    const source = this.holdingSource;
+    this.item.command = 'fishStock.openHoldings';
+    if (!source || (!source.state.holdings.length && !source.state.cash?.amount)) {
+      this.item.text = '$(briefcase) 暂无持仓';
+      this.item.tooltip = '点击打开 Holdings 添加持仓';
+      return;
+    }
+    const { holdings, cash } = source.state;
+    const s = summarizePortfolio(holdings, cash, source.quoteOf, new Date(), source.hkdRate);
+    if (!s.currency) {
+      this.item.text = '$(briefcase) 混币未合并';
+      this.item.tooltip = '港币折算已关闭，请在持仓管理页查看分币种小计。';
+      return;
+    }
+    const money = (value: number | null): string => value === null ? '—'
+      : value.toLocaleString('zh-CN', {
+        minimumFractionDigits: 2, maximumFractionDigits: 2, signDisplay: 'exceptZero',
+      }) + ' ' + s.currency;
+    const day = '今日 ' + money(s.dayProfit);
+    const profit = s.returnPercent === null ? '—' : formatSignedPercent(s.returnPercent);
+    const overview = `浮盈 ${profit} · 仓位 ${formatWeightPercent(s.investedPercent)}`;
+    const count = this.mode === 'daily' ? s.dayItemCount : s.pricedItemCount;
+    const partial = count < s.itemCount ? ` [${count}/${s.itemCount}]` : '';
+    this.item.text = (s.staleItemCount ? '$(history) 含过期 ' : '$(briefcase) ')
+      + (this.mode === 'daily' ? day : overview) + partial;
+    this.item.tooltip = [
+      day, overview, portfolioCoverage(s),
+      s.hkdRate && `港币折算 ${s.hkdRate}${s.hkdRate === DEFAULT_HOLDING_HKD_RATE ? '（默认占位值）' : ''}`,
+      '按当前数量估算，未计入当日交易及费用。第三方行情以券商为准。',
+    ].filter(Boolean).join('\n');
+  }
+
   private renderQuote(): void {
-    const entry = this.quoteEntries[this.quoteIndex];
+    const entry = this.mode === 'fixed'
+      ? this.allEntries.find((candidate) => candidate.key === this.fixedKey)
+      : this.quoteEntries[this.quoteIndex];
+    if (!entry && this.mode === 'fixed') {
+      this.item.text = '$(pin) 请选择标的';
+      this.item.tooltip = '固定标的已移出自选，点击重新选择。';
+      this.item.command = 'fishStock.selectStatusBarMode';
+      return;
+    }
     if (!entry) {
       this.item.text = this.hasIncludedQuoteGroups
         ? '$(pulse) FishStock'
@@ -244,12 +332,14 @@ export interface StatusBarSource {
 
 export interface HoldingStatusBarSource {
   state: HoldingsState;
+  hkdRate?: number | null;
   quoteOf(holding: Holding): Quote | undefined;
   providerNameOf(holding: Holding): string;
   openCommand: string;
 }
 
 interface QuoteStatusBarEntry {
+  included: boolean;
   key: string;
   stock: Stock;
   quotes: QuoteService;
