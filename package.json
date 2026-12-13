@@ -2,7 +2,7 @@
   "name": "fish-stock",
   "displayName": "FishStock",
   "description": "轻量、安静、本地优先的股票、ETF、期货与持仓行情插件",
-  "version": "0.9.0",
+  "version": "1.0.0",
   "publisher": "jsbiu",
   "private": true,
   "author": {
@@ -23,7 +23,7 @@
     "color": "#0B1F33",
     "theme": "dark"
   },
-  "preview": true,
+  "preview": false,
   "pricing": "Free",
   "engines": {
     "vscode": "^1.90.0"

@@ -1,11 +1,11 @@
 # FishStock 支持说明
 
-FishStock 是公开预览产品。问题反馈和功能建议统一使用 [GitHub Issues](https://github.com/JSbiu/FishStock/issues)。
+FishStock 1.0 起为正式版。问题反馈和功能建议统一使用 [GitHub Issues](https://github.com/JSbiu/FishStock/issues)。
 
 ## 反馈问题前
 
 1. 确认 VS Code 版本不低于 1.90。
-2. 在对应的 Stock、Fund、Futures 或 Holdings 视图中执行一次手动刷新。
+2. 如果刚升级，请先执行「开发人员: 重新加载窗口」。在对应的 Stock、Fund、Futures 或 Holdings 视图中执行一次手动刷新。
 3. 从命令面板执行 `FishStock: 复制运行诊断信息`。
 4. 打开“查看 → 输出”，在右侧下拉框选择 `FishStock`，查看刷新错误。
 
@@ -15,7 +15,7 @@ FishStock 是公开预览产品。问题反馈和功能建议统一使用 [GitHu
 - 可以重复问题的简短步骤，以及预期行为和实际行为。
 - “复制运行诊断信息”生成的脱敏报告。
 - 必要的 FishStock 输出日志；粘贴前请再次确认其中没有个人信息。
-- 界面问题的截图，必要时遮挡不希望公开的自选内容。
+- 界面问题的截图，请先隐藏持仓并遮挡不希望公开的自选内容。请勿提交本地备份 JSON，里面含有数量、成本和现金等明文信息。
 
 ## 已知限制
 
