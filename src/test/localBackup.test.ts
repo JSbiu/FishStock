@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { createRequire } from 'node:module';
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import { runInNewContext } from 'node:vm';
 import type { registerBackupCommands } from '../commands/registerBackupCommands';
 import { HoldingsRepository } from '../storage/holdingsRepository';
@@ -13,7 +15,7 @@ import {
   createDefaultFundWatchlist, createDefaultFuturesWatchlist, WatchlistRepository,
 } from '../storage/watchlistRepository';
 
-async function harness() {
+async function harness(context: TestContext) {
   const data = new Map<string, unknown>();
   let failAt = '';
   const store = {
@@ -40,8 +42,15 @@ async function harness() {
     kind: 'stock', symbol: '00700.HK', market: 'HK', id: '1', quantity: 123,
     averageCost: 350, tag: '核心',
   }], { currency: 'HKD', amount: 12345 });
-  const file = { scheme: 'file', fsPath: 'test.json' };
-  const state = { content: '', confirm: true, blocked: false, refresh: 0, error: '', failAt: (key: string) => { failAt = key; } };
+  const directory = mkdtempSync(join(tmpdir(), 'fishstock-backup-'));
+  context.after(() => rmSync(directory, { recursive: true, force: true }));
+  const file = { scheme: 'file', fsPath: join(directory, '自选和持仓.json') };
+  const state = {
+    get content() { return readFileSync(file.fsPath, 'utf8'); },
+    set content(json: string) { writeFileSync(file.fsPath, json); },
+    confirm: true, blocked: false, refresh: 0, error: '',
+    failAt: (key: string) => { failAt = key; },
+  };
   const actions = new Map<string, () => Promise<void>>();
   const settings = new Map<string, unknown>([['holdings.hkdToCnyRate', null]]);
   const vscode = {
@@ -59,15 +68,11 @@ async function harness() {
       setStatusBarMessage: () => {},
     },
   };
-  const fs = {
-    writeFile: async (_: string, content: string) => { state.content = content; },
-    readFile: async () => state.content,
-  };
   const path = require.resolve('../commands/registerBackupCommands');
   const localRequire = createRequire(path);
   const exports = {} as { registerBackupCommands: typeof registerBackupCommands };
   runInNewContext(readFileSync(path, 'utf8'), {
-    exports, Error, require: (key: string) => key === 'vscode' ? vscode : key === 'node:fs/promises' ? fs : localRequire(key),
+    exports, Error, require: (key: string) => key === 'vscode' ? vscode : localRequire(key),
   });
   exports.registerBackupCommands({ ...options, blocked: () => state.blocked, refresh: () => { state.refresh++; } });
   const run = (command: string) => actions.get('fishStock.' + command + 'Backup')!();
@@ -76,8 +81,8 @@ async function harness() {
   return { ...options, state, settings, run, data };
 }
 
-test('JSON backup round trip restores holdings, cash, groups and preferences only after confirmation', async () => {
-  const { state, run, stock, portfolio, display, settings } = await harness();
+test('JSON backup round trip restores holdings, cash, groups and preferences only after confirmation', async (context) => {
+  const { state, run, stock, portfolio, display, settings } = await harness(context);
   const saved = parseBackup(state.content);
   assert.equal(saved.portfolio.holdings[0].tag, '核心');
   assert.equal(saved.portfolio.cash?.amount, 12345);
@@ -101,8 +106,8 @@ test('JSON backup round trip restores holdings, cash, groups and preferences onl
   assert.equal(settings.get('holdings.hkdToCnyRate'), null);
 });
 
-test('restore rejects incomplete backups, invalid holdings, crossed markets and extra settings', async () => {
-  const { state, run, data } = await harness();
+test('restore rejects incomplete backups, invalid holdings, crossed markets and extra settings', async (context) => {
+  const { state, run, data } = await harness(context);
   const saved = parseBackup(state.content);
   const old = structuredClone(data);
   for (const invalid of [
@@ -122,8 +127,8 @@ test('restore rejects incomplete backups, invalid holdings, crossed markets and 
   assert.notEqual(state.content, JSON.stringify(saved, null, 2));
 });
 
-test('restore rolls back earlier writes in storage and in memory after a failed portfolio update', async () => {
-  const { stock, portfolio, state, data, run } = await harness();
+test('restore rolls back earlier writes in storage and in memory after a failed portfolio update', async (context) => {
+  const { stock, portfolio, state, data, run } = await harness(context);
   await stock.clear();
   await portfolio.clear();
   const before = stock.getSnapshot();
@@ -136,8 +141,8 @@ test('restore rolls back earlier writes in storage and in memory after a failed 
   assert.equal(portfolio.getSnapshot().holdings.length, 0);
 });
 
-test('preview counts additions, changed costs and removals without disclosing costs', async () => {
-  const { state } = await harness();
+test('preview counts additions, changed costs and removals without disclosing costs', async (context) => {
+  const { state } = await harness(context);
   const saved = parseBackup(state.content);
   const next = structuredClone(saved);
   next.stock.groups[0].stocks.shift();

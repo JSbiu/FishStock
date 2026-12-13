@@ -29,8 +29,9 @@ if (manifest.publisher !== 'jsbiu') {
 if (manifest.license !== 'MIT') {
   throw new Error(`license 必须为 MIT，当前为 ${manifest.license ?? '缺失'}`);
 }
-if (manifest.preview !== true) {
-  throw new Error('Marketplace 发布必须标记为 Preview');
+const expectedPreview = version.startsWith('0.');
+if (manifest.preview !== expectedPreview) {
+  throw new Error(`版本 ${version} 应设置 preview 为 ${expectedPreview}`);
 }
 if (manifest.pricing !== 'Free') {
   throw new Error('Marketplace 定价标记必须为 Free');
@@ -56,6 +57,8 @@ const requiredFiles = [
   'privacy.md',
   'support.md',
   'out/extension.js',
+  'out/data/tradingholidays.json',
+  'out/data/bsesecurities.json',
   'resources/fishstock.png',
   'resources/fishstock.svg',
 ];
@@ -67,6 +70,7 @@ for (const required of requiredFiles) {
 
 const forbiddenPrefixes = [
   '.agents/',
+  '.local/',
   '.github/',
   '.vscode/',
   'scripts/',
@@ -86,6 +90,7 @@ for (const file of lowerFiles) {
   if (
     forbiddenFiles.has(file)
     || forbiddenPrefixes.some((prefix) => file.startsWith(prefix))
+    || (file.endsWith('.json') && !requiredFiles.includes(file))
     || file.endsWith('.vsix')
     || file.endsWith('.map')
   ) {
@@ -104,7 +109,13 @@ if (process.argv.includes('--packaged')) {
     throw new Error(`未生成有效 VSIX：${packagePath}`);
   }
   const packaged = await vsceZip.readVSIXPackage(packagePath);
-  const packageProperties = packaged.xmlManifest.PackageManifest.Metadata[0].Properties[0].Property;
+  const metadata = packaged.xmlManifest.PackageManifest.Metadata[0];
+  const galleryFlags = metadata.GalleryFlags[0].split(/\s+/);
+  if (packaged.manifest.version !== version || packaged.manifest.preview !== expectedPreview
+    || galleryFlags.includes('Preview') !== expectedPreview) {
+    throw new Error('VSIX 的版本或 Preview 标志与源码不符');
+  }
+  const packageProperties = metadata.Properties[0].Property;
   const isPreRelease = packageProperties.some(
     (property) => property.$.Id === 'Microsoft.VisualStudio.Code.PreRelease',
   );

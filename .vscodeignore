@@ -16,3 +16,7 @@ eslint.config.mjs
 tsconfig.json
 pnpm-lock.yaml
 pnpm-workspace.yaml
+**/*.[jJ][sS][oO][nN]
+!package.json
+!out/data/tradingHolidays.json
+!out/data/bseSecurities.json
