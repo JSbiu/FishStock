@@ -4,6 +4,7 @@ import {
   mkdtempSync,
   mkdirSync,
   readdirSync,
+  readFileSync,
   rmSync,
   statSync,
 } from 'node:fs';
@@ -76,17 +77,19 @@ const args = [
 try {
   // 第二次启动复用隔离配置，验证首次写入的汇率能跨 Extension Host 保留。
   for (const reload of ['0', '1']) {
+    const resultFile = join(temporaryRoot, `result-${reload}.txt`);
     const result = spawnSync(code.command, args, {
       cwd: root,
-      env: { ...code.env, FISHSTOCK_SMOKE_RELOAD: reload },
+      env: { ...code.env, FISHSTOCK_SMOKE_RELOAD: reload, FISHSTOCK_SMOKE_RESULT: resultFile },
       stdio: 'inherit',
       timeout: 120_000,
     });
     if (result.error) {
       throw result.error;
     }
-    if (result.status !== 0) {
-      throw new Error(`Extension Host 冒烟测试失败，退出码 ${result.status ?? '未知'}`);
+    const report = existsSync(resultFile) ? readFileSync(resultFile, 'utf8') : '未收到测试完成标记';
+    if (result.status !== 0 || report !== 'ok') {
+      throw new Error(`第 ${Number(reload) + 1} 次 Extension Host 冒烟测试失败，退出码 ${result.status ?? '未知'}，${report}`);
     }
   }
 } finally {

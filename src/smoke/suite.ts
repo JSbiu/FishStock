@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { writeFileSync } from 'node:fs';
 import { commands, ConfigurationTarget, extensions, workspace, type StatusBarItem } from 'vscode';
 import {
   readHoldingDescriptionFieldOrder,
@@ -47,6 +48,21 @@ const REQUIRED_COMMANDS = [
 ] as const;
 
 export async function run(): Promise<void> {
+  const resultFile = process.env.FISHSTOCK_SMOKE_RESULT;
+  try {
+    await verifyExtension();
+  } catch (error) {
+    if (resultFile) {
+      writeFileSync(resultFile, error instanceof Error ? error.stack ?? error.message : String(error));
+    }
+    throw error;
+  }
+  if (resultFile) {
+    writeFileSync(resultFile, 'ok');
+  }
+}
+
+async function verifyExtension(): Promise<void> {
   const extension = extensions.getExtension(EXTENSION_ID);
   assert.ok(extension, `未找到扩展 ${EXTENSION_ID}`);
   await extension.activate();
