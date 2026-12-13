@@ -8,6 +8,7 @@ import type { Holding, Quote, Stock } from '../domain/models';
 class FakeMarkdownString {
   public value = '';
   public supportThemeIcons = false;
+  public readonly text: string[] = [];
 
   public appendMarkdown(value: string): this {
     this.value += value;
@@ -15,6 +16,7 @@ class FakeMarkdownString {
   }
 
   public appendText(value: string): this {
+    this.text.push(value);
     this.value += value;
     return this;
   }
@@ -167,6 +169,12 @@ test('HKD holding tooltip keeps unit price in HKD while converting amounts', () 
   assert.match(converted, /\| 成本金额 \| 34,228\.00 CNY \|/);
   assert.match(converted, /\| 当前市值 \| 35,939\.40 CNY \|/);
   assert.match(converted, /港币金额已按 0\.8557 折算；单价保持 HKD。/);
+
+  const imported = createHoldingTooltip(
+    { ...holding, name: '[名称](example)', tag: '组合|A\n[标签](example)' }, hkQuote, '固定样本',
+  );
+  assert.ok(imported.text.includes('[名称](example)'));
+  assert.ok(imported.text.includes('组合｜A [标签](example)'));
 
   const raw = createHoldingTooltip(
     holding,

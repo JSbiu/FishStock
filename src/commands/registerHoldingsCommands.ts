@@ -29,6 +29,7 @@ import type { HoldingsTreeProvider, HoldingNode } from '../ui/holdingsTreeProvid
 
 export interface HoldingsCommandOptions {
   privacy(): boolean;
+  hasPendingEdits(): boolean;
   repository: HoldingsRepository;
   openManager(focus?: HoldingsManagerFocus): void;
   refresh(manual: boolean): Promise<void>;
@@ -106,13 +107,24 @@ export function registerHoldingsCommands(
     return true;
   };
 
+  const canChangeHoldings = (): boolean => {
+    if (hidden()) {
+      return false;
+    }
+    if (options.hasPendingEdits()) {
+      window.setStatusBarMessage('FishStock: 请先保存或放弃管理页草稿，再修改持仓列表', 3500);
+      return false;
+    }
+    return true;
+  };
+
   // 手动顺序只在「默认顺序」下有意义：其他排序维度会把手动顺序覆盖掉，
   // 此时调整不会有任何可见变化，因此直接挡掉而不是静默失败。
   const moveHolding = async (
     node: HoldingNode | undefined,
     delta: -1 | 1,
   ): Promise<void> => {
-    if (hidden()) {
+    if (!canChangeHoldings()) {
       return;
     }
     if (options.viewOptions.getSnapshot().holdingsSort !== 'manual') {
@@ -122,7 +134,7 @@ export function registerHoldingsCommands(
       return;
     }
     const holding = await chooseHolding(options.repository, node);
-    if (!holding) {
+    if (!holding || !canChangeHoldings()) {
       return;
     }
     await handle(async () => {
@@ -156,7 +168,7 @@ export function registerHoldingsCommands(
     }),
 
     commands.registerCommand('fishStock.removeHolding', async (node?: HoldingNode) => {
-      if (hidden()) {
+      if (!canChangeHoldings()) {
         return;
       }
       const holding = await chooseHolding(options.repository, node);
@@ -168,7 +180,7 @@ export function registerHoldingsCommands(
         { modal: true },
         '删除',
       );
-      if (answer !== '删除') {
+      if (answer !== '删除' || !canChangeHoldings()) {
         return;
       }
       await handle(async () => {
@@ -182,7 +194,7 @@ export function registerHoldingsCommands(
     }),
 
     commands.registerCommand('fishStock.clearHoldings', async () => {
-      if (hidden()) {
+      if (!canChangeHoldings()) {
         return;
       }
       const count = options.repository.getSnapshot().holdings.length;
@@ -198,7 +210,7 @@ export function registerHoldingsCommands(
         },
         '清空持仓',
       );
-      if (answer !== '清空持仓') {
+      if (answer !== '清空持仓' || !canChangeHoldings()) {
         return;
       }
       await handle(async () => {

@@ -246,7 +246,7 @@ function quoteFields(
     currency,
     quoteState: quote.state,
     quoteStateLabel: quoteStateLabelOf(quote),
-    dayChange: quote.previousClose !== null && quote.previousClose > 0 ? holdingDayChange(quote) : null,
+    dayChange: holdingDayChange(quote),
   };
 }
 
@@ -266,8 +266,8 @@ export class HoldingsManagerPanel implements Disposable {
   private privacy = false;
   private panel: WebviewPanel | undefined;
   private draft: HoldingDraftInput[] | undefined;
-  private cashDraft: CashBalance | undefined;
-  private cashDraftInvalid = false;
+  // 草稿允许保留未填完的输入，持久化之前统一校验。
+  private cashDraft: unknown;
   private dirty = false;
   private pendingFocus: HoldingsManagerFocus | undefined;
   private searchController: AbortController | undefined;
@@ -354,7 +354,6 @@ export class HoldingsManagerPanel implements Disposable {
     }
     this.draft = undefined;
     this.cashDraft = undefined;
-    this.cashDraftInvalid = false;
     this.postState();
   }
 
@@ -381,8 +380,10 @@ export class HoldingsManagerPanel implements Disposable {
     return this.draft ?? toDraftInputs(this.options.repository.getSnapshot().holdings);
   }
 
-  private currentCash(): CashBalance {
-    return this.cashDraft ?? cashBalanceOf(this.options.repository.getSnapshot());
+  private currentCash(): unknown {
+    return this.cashDraft === undefined
+      ? cashBalanceOf(this.options.repository.getSnapshot())
+      : this.cashDraft;
   }
 
   private managerRows(): ManagerRow[] {
@@ -483,27 +484,29 @@ export class HoldingsManagerPanel implements Disposable {
         this.webviewReady = true;
         this.postState();
         return;
-      case 'draftChanged': {
+      case 'requestPrivacy':
+        this.setPrivacy(this.privacy);
+        return;
+      case 'draftChanged':
+      case 'save': {
         const rows = readDraftInputs(message.rows);
         if (!rows) {
           return;
         }
-        const cash = message.cash === undefined
-          ? undefined
-          : readCashInput(message.cash);
         if (message.cash !== undefined) {
-          this.cashDraft = cash;
-          this.cashDraftInvalid = !cash;
+          this.cashDraft = message.cash;
         }
         this.draft = rows;
         this.dirty = true;
         this.syncPanelTitle();
+        if (message.type === 'save') {
+          await this.saveCurrentDraft();
+        }
         return;
       }
       case 'discard':
         this.draft = undefined;
         this.cashDraft = undefined;
-        this.cashDraftInvalid = false;
         this.dirty = false;
         this.saveError = undefined;
         this.allowedNewInstruments.clear();
@@ -556,38 +559,6 @@ export class HoldingsManagerPanel implements Disposable {
             summaryMode: this.options.summaryMode(),
           });
         }
-        return;
-      }
-      case 'save': {
-        const rows = readDraftInputs(message.rows);
-        if (!rows) {
-          return;
-        }
-        const cash = message.cash === undefined
-          ? this.currentCash()
-          : readCashInput(message.cash);
-        if (!cash) {
-          this.saveError = '现金金额必须是大于等于 0 的数字';
-          this.cashDraftInvalid = true;
-          this.draft = rows;
-          this.dirty = true;
-          this.syncPanelTitle();
-          void this.panel?.webview.postMessage({
-            type: 'saveError',
-            message: this.saveError,
-          });
-          void this.panel?.webview.postMessage({
-            type: 'saving',
-            value: false,
-          });
-          return;
-        }
-        this.draft = rows;
-        this.cashDraft = cash;
-        this.cashDraftInvalid = false;
-        this.dirty = true;
-        this.syncPanelTitle();
-        await this.saveCurrentDraft();
         return;
       }
       case 'search':
@@ -798,7 +769,8 @@ export class HoldingsManagerPanel implements Disposable {
   }
 
   private async persistDraft(draft: HoldingDraftInput[]): Promise<boolean> {
-    if (this.cashDraftInvalid) {
+    const cash = readCashInput(this.currentCash());
+    if (!cash) {
       this.saveError = '现金金额必须是大于等于 0 的数字';
       void this.panel?.webview.postMessage({
         type: 'saveError',
@@ -809,7 +781,6 @@ export class HoldingsManagerPanel implements Disposable {
     try {
       const beforeState = this.options.repository.getSnapshot();
       const before = beforeState.holdings;
-      const cash = this.cashDraft ?? cashBalanceOf(beforeState);
       const holdings = materializeHoldingDraft(
         draft,
         before,
@@ -821,7 +792,6 @@ export class HoldingsManagerPanel implements Disposable {
       const added = holdings.filter((holding) => !previousSymbols.has(holding.symbol));
       this.draft = toDraftInputs(holdings);
       this.cashDraft = undefined;
-      this.cashDraftInvalid = false;
       this.dirty = false;
       this.syncPanelTitle();
       this.allowedNewInstruments.clear();
@@ -829,7 +799,8 @@ export class HoldingsManagerPanel implements Disposable {
       this.postState('持仓已保存', true);
       window.setStatusBarMessage('FishStock: 持仓已保存', 2_500);
       void afterSave.catch(async (error: unknown) => {
-        await window.showWarningMessage(`FishStock: ${messageOf(error)}`);
+        await window.showWarningMessage(this.privacy ? 'FishStock: 保存后刷新失败'
+          : `FishStock: ${messageOf(error)}`);
       });
       return true;
     } catch (error: unknown) {
@@ -870,7 +841,6 @@ export class HoldingsManagerPanel implements Disposable {
     if (choice === '放弃') {
       this.draft = undefined;
       this.cashDraft = undefined;
-      this.cashDraftInvalid = false;
       this.dirty = false;
       this.saveError = undefined;
       this.allowedNewInstruments.clear();
@@ -1399,13 +1369,14 @@ export class HoldingsManagerPanel implements Disposable {
 
     function parseCashAmount(value) {
       const text = String(value).trim();
-      const number = text === '' ? 0 : Number(text);
+      if (text === '') return null;
+      const number = Number(text);
       return Number.isFinite(number) && number >= 0 ? number : null;
     }
 
     function cashValidationError() {
       return parseCashAmount(cash.amount) === null
-        ? '现金金额必须是大于等于 0 的数字'
+        ? '请填写非负金额，无现金时填 0'
         : '';
     }
 
@@ -2236,9 +2207,8 @@ export class HoldingsManagerPanel implements Disposable {
     }
 
     function updateCash(value, forceInput) {
-      const amount = value && Number.isFinite(Number(value.amount)) && Number(value.amount) >= 0
-        ? Number(value.amount)
-        : 0;
+      const amount = value && (typeof value.amount === 'number' || typeof value.amount === 'string')
+        ? value.amount : '';
       const currency = value && value.currency === 'HKD' ? 'HKD' : 'CNY';
       cash = { amount: String(amount), currency: currency };
       if (forceInput || document.activeElement !== cashAmountInput) {
@@ -2460,11 +2430,17 @@ export class HoldingsManagerPanel implements Disposable {
       }
     });
 
+    // 从后台重新显示时，先确认扩展端当前的隐私开关，保留页面草稿和焦点。
+    document.addEventListener('visibilitychange', function () {
+      document.body.classList.add('private');
+      if (!document.hidden) vscode.postMessage({ type: 'requestPrivacy' });
+    });
+
     window.addEventListener('message', function (event) {
       const message = event.data;
       if (!message || typeof message.type !== 'string') return;
       if (message.type === 'privacy') {
-        document.body.classList.toggle('private', message.enabled);
+        document.body.classList.toggle('private', document.hidden || message.enabled);
         return;
       }
       if (message.type === 'focus') {
@@ -2472,7 +2448,7 @@ export class HoldingsManagerPanel implements Disposable {
         return;
       }
       if (message.type === 'state') {
-        document.body.classList.toggle('private', message.privacy);
+        document.body.classList.toggle('private', document.hidden || message.privacy);
         closeAdjustPanel();
         rows = Array.isArray(message.rows) ? message.rows : [];
         dirty = Boolean(message.dirty);

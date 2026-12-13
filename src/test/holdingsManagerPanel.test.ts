@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import test from 'node:test';
 import { runInNewContext, Script } from 'node:vm';
+import type { registerHoldingsCommands } from '../commands/registerHoldingsCommands';
 import { HoldingsRepository } from '../storage/holdingsRepository';
 import type { Quote } from '../domain/models';
 import {
@@ -131,11 +132,43 @@ async function managerHarness(
   };
 }
 
+test('tree actions cannot invalidate draft rows or replace their manual order', async () => {
+  const { manager, repository, send } = await managerHarness();
+  const handlers = new Map<string, () => Promise<void>>();
+  const messages: string[] = [];
+  const path = require.resolve('../commands/registerHoldingsCommands');
+  const localRequire = createRequire(path);
+  const exports = {} as { registerHoldingsCommands: typeof registerHoldingsCommands };
+  const vscode = {
+    commands: { registerCommand: (id: string, fn: () => Promise<void>) => handlers.set(id, fn) },
+    window: { setStatusBarMessage: (message: string) => messages.push(message) },
+  };
+  runInNewContext(readFileSync(path, 'utf8'), {
+    exports,
+    require: (name: string) => name === 'vscode' ? vscode : name === '../config' ? {} : localRequire(name),
+  });
+  await send({ type: 'draftChanged', rows: [{ id: 'hk', symbol: '00700.HK', quantity: 5, averageCost: 80 }] });
+  exports.registerHoldingsCommands({
+    repository, privacy: () => false, hasPendingEdits: () => manager.hasPendingEdits,
+    openManager: () => {}, afterChange: async () => {}, refresh: async () => {},
+    viewOptions: {} as never, treeProvider: {} as never,
+  });
+  for (const name of ['removeHolding', 'clearHoldings', 'moveHoldingUp', 'moveHoldingDown']) {
+    await handlers.get('fishStock.' + name)!();
+    assert.match(messages.pop() ?? '', /保存或放弃管理页草稿/);
+  }
+  assert.equal(manager.hasPendingEdits, true);
+  assert.equal(repository.getSnapshot().holdings[0].quantity, 100);
+});
+
 test('privacy starts masked and toggles without replacing an unsaved draft', async () => {
   const harness = await managerHarness();
   assert.match(harness.html(), /<body class="private">/);
   await harness.send({ type: 'draftChanged', rows: [{ id: 'hk', quantity: 112, averageCost: 420 }] });
   harness.manager.setPrivacy(true);
+  assert.equal(harness.messages.at(-1)?.enabled, true);
+  harness.messages.length = 0;
+  await harness.send({ type: 'requestPrivacy' });
   assert.equal(harness.messages.at(-1)?.enabled, true);
   harness.manager.setPrivacy(false);
   assert.equal(harness.manager.hasPendingEdits, true);
@@ -379,6 +412,25 @@ test('manager saves cash together with holdings in one portfolio write', async (
   });
   const state = harness.messages.find((message) => message.type === 'state');
   assert.deepEqual(state?.cash, { amount: 1_234.5, currency: 'HKD' });
+});
+
+test('empty cash stays invalid through an adjustment until zero is explicitly entered', async () => {
+  const harness = await managerHarness(undefined, undefined, undefined, { persist: async () => {} });
+  const html = harness.html();
+  const parse = html.slice(html.indexOf('function parseCashAmount'), html.indexOf('function cashValidationError'));
+  assert.equal(runInNewContext(parse + ';parseCashAmount("")'), null);
+  assert.equal(runInNewContext(parse + ';parseCashAmount("0")'), 0);
+  const rows = [{ id: 'hk', symbol: '00700.HK', quantity: '100', averageCost: '400' }];
+  const cash = { amount: '', currency: 'HKD' };
+  await harness.send({ type: 'draftChanged', rows, cash });
+  await harness.send({ type: 'adjustApply', symbol: '00700.HK', direction: 'sell', quantity: 10, price: 420 });
+  const adjusted = harness.messages.at(-1);
+  assert.deepEqual(adjusted?.cash, cash);
+  await harness.send({ type: 'save', rows: adjusted?.rows });
+  assert.ok(harness.messages.some(message => message.type === 'saveError'));
+  assert.equal(harness.repository.getSnapshot().holdings[0].quantity, 100);
+  await harness.send({ type: 'save', rows: adjusted?.rows, cash: { ...cash, amount: '0' } });
+  assert.equal(harness.repository.getSnapshot().holdings[0].quantity, 90);
 });
 
 test('manager rejects invalid cash before writing the portfolio', async () => {

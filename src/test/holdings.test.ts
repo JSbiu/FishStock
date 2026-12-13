@@ -160,6 +160,23 @@ test('computes day profit from a quote that belongs to the current trading day',
   );
 });
 
+test('daily coverage excludes missing closes and invalid quote times in every view', () => {
+  const current = sameDayQuote(1500, 'stale');
+  for (const item of [
+    { ...current, previousClose: null },
+    { ...current, previousClose: 0 },
+    { ...current, staleReason: 'future-timestamp' as const },
+    { ...current, staleReason: 'calendar-uncovered' as const },
+  ]) {
+    assert.equal(holdingDayChange(item, NOW), null);
+    assert.equal(calculateHoldingMetrics(holding, item, NOW)?.dayProfit, null);
+    const portfolio = summarizePortfolio([holding], undefined, () => item, NOW);
+    assert.equal(portfolio.dayItemCount, 0);
+    assert.equal(portfolio.dayProfit, null);
+    assert.equal(portfolio.pricedItemCount, 1);
+  }
+});
+
 test('keeps the last same-day quote when refreshing is overdue', () => {
   assert.equal(holdingDayChange(sameDayQuote(1_500, 'stale'), NOW), 20);
   assert.equal(

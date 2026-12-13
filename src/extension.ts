@@ -1009,6 +1009,7 @@ export async function activate(context: ExtensionContext): Promise<void> {
     }),
     ...registerHoldingsCommands({
       privacy: () => privacy,
+      hasPendingEdits: () => holdingsManager.hasPendingEdits,
       repository: holdingsRepository,
       openManager: (focus) => holdingsManager.show(focus),
       refresh: refreshHoldings,

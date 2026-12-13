@@ -81,7 +81,7 @@ function hasMixedHoldingCurrencies(holdings: readonly Holding[]): boolean {
 /**
  * 取可用于计算当日盈亏的涨跌额，不属于当前交易日时返回 null。
  *
- * 判定只看行情自带时间戳 asOf，不看 quote.state：state 描述的是刷新是否及时，
+ * 当日汇总和单只持仓都需要有效昨收，时间异常或日历未覆盖时不估算。
  * 而当日盈亏关心的是这份数据属于哪个交易日。刷新失败时 state 会是 stale，但
  * 只要 asOf 仍落在本交易日的行情区间内，数据就依然属于当天，照常显示可以避免
  * 刷新抖动时数值在金额与占位符之间反复跳变；反过来，缓存跨了交易日时 asOf 会
@@ -91,7 +91,9 @@ export function holdingDayChange(
   quote: Quote | undefined,
   now: Date = new Date(),
 ): number | null {
-  if (!quote || quote.change === null || !Number.isFinite(quote.change)) {
+  if (!quote || quote.state === 'error' || quote.change === null || !Number.isFinite(quote.change)
+    || quote.previousClose === null || !Number.isFinite(quote.previousClose) || quote.previousClose <= 0
+    || quote.staleReason === 'future-timestamp' || quote.staleReason === 'calendar-uncovered') {
     return null;
   }
   // 停牌当日没有成交，昨收与最新价相同，算出来的"0"会被误读成"今天不涨不跌"。
