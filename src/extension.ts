@@ -26,6 +26,7 @@ import {
   readHoldingSummaryMode,
 } from './config';
 import { BseSecurityDirectory } from './data/bseSecurityDirectory';
+import { EastmoneyIndexSearch } from './data/eastmoneyIndexSearch';
 import { QuoteService } from './data/quoteService';
 import { SinaFuturesProvider } from './data/sinaFuturesProvider';
 import { TencentDataProvider } from './data/tencentDataProvider';
@@ -240,6 +241,7 @@ export async function activate(context: ExtensionContext): Promise<void> {
   let config = readConfig();
   const stockProvider = new TencentDataProvider({
     bseDirectory: new BseSecurityDirectory(context.globalState),
+    indexSearch: new EastmoneyIndexSearch(),
   });
   const fundProvider = new TencentDataProvider();
   const futuresProvider = new SinaFuturesProvider();

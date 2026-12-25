@@ -13,5 +13,8 @@ test('describes A-share and Hong Kong listing boards', () => {
 
 test('does not label indices or futures as listing boards', () => {
   assert.equal(listingVenue('000001.SHI'), undefined);
+  assert.equal(listingVenue('930955.CSI'), undefined);
+  assert.equal(listingVenue('H30269.CSI'), undefined);
+  assert.equal(listingVenue('899050.BJI'), undefined);
   assert.equal(listingVenue('AL0.CNF'), undefined);
 });

@@ -10,8 +10,11 @@ export function buildQuoteUrl(symbol: string): string | undefined {
 
   const [code, exchange] = normalized.symbol.split('.');
   if (normalized.market === 'CN') {
-    if (exchange === 'SHI' || exchange === 'SZI') {
+    if (exchange === 'SHI' || exchange === 'SZI' || exchange === 'BJI') {
       return `https://quote.eastmoney.com/zs${code}.html`;
+    }
+    if (exchange === 'CSI') {
+      return `https://quote.eastmoney.com/zz/2.${code}.html`;
     }
     if (exchange === 'SH' || exchange === 'SZ' || exchange === 'BJ') {
       return `https://quote.eastmoney.com/${exchange.toLowerCase()}${code}.html`;

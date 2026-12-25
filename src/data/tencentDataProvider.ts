@@ -8,6 +8,7 @@ import type {
 import { isIndexSymbol, normalizeSymbol } from '../domain/symbol';
 import { AccessDeniedBackoff } from './accessDeniedBackoff';
 import type { BseSecurityDirectory } from './bseSecurityDirectory';
+import type { SupplementalIndexSearch } from './eastmoneyIndexSearch';
 import type { MarketDataProvider } from './marketDataProvider';
 
 const TENCENT_QUOTE_URL = 'https://qt.gtimg.cn/q=';
@@ -65,6 +66,12 @@ export function toTencentSymbol(symbol: NormalizedSymbol): string {
   }
   if (symbol.market === 'CN' && exchange === 'SZI') {
     return `sz${code}`;
+  }
+  if (symbol.market === 'CN' && exchange === 'CSI') {
+    return `cs${code}`;
+  }
+  if (symbol.market === 'CN' && exchange === 'BJI') {
+    return `bj${code}`;
   }
   if (symbol.market === 'HK' && exchange === 'HKI') {
     return `r_hk${code}`;
@@ -127,9 +134,13 @@ function parseTencentSearchPayloadFor(
         ? 'SHI'
         : assetType === 'ZS' && exchange === 'sz'
           ? 'SZI'
-          : assetType === 'ZS' && exchange === 'hk'
-            ? 'HKI'
-            : undefined;
+          : assetType === 'ZS' && exchange === 'cs'
+            ? 'CSI'
+            : assetType === 'ZS' && exchange === 'bj'
+              ? 'BJI'
+              : assetType === 'ZS' && exchange === 'hk'
+                ? 'HKI'
+                : undefined;
     const fundSuffix =
       target === 'fund' && assetType === 'ETF' && ['sh', 'sz'].includes(exchange)
         ? exchange.toUpperCase()
@@ -186,6 +197,47 @@ function normalizeCodeQuery(query: string): NormalizedSymbol | undefined {
   }
 }
 
+function directCodeCandidates(keyword: string): NormalizedSymbol[] {
+  const compact = keyword.trim().toUpperCase().replace(/\s+/g, '');
+  if (/^93\d{4}$/.test(compact) || /^[A-Z]\d{5}$/.test(compact)) {
+    return [{ symbol: `${compact}.CSI`, market: 'CN' }];
+  }
+  if (/^899\d{3}$/.test(compact)) {
+    return [{ symbol: `${compact}.BJI`, market: 'CN' }];
+  }
+  const fallback = normalizeCodeQuery(keyword);
+  return fallback ? [fallback] : [];
+}
+
+function mergeSearchResults(
+  primary: readonly StockSearchResult[],
+  supplemental: readonly StockSearchResult[],
+): StockSearchResult[] {
+  const merged: StockSearchResult[] = [];
+  const seenSymbols = new Set<string>();
+  const seenIndexNames = new Set<string>();
+  for (const result of [...primary, ...supplemental]) {
+    if (merged.length >= SEARCH_RESULT_LIMIT) {
+      break;
+    }
+    if (seenSymbols.has(result.symbol)) {
+      continue;
+    }
+    const indexName = result.kind === 'index'
+      ? result.name.toLocaleLowerCase('zh-CN')
+      : undefined;
+    if (indexName !== undefined && seenIndexNames.has(indexName)) {
+      continue;
+    }
+    seenSymbols.add(result.symbol);
+    if (indexName !== undefined) {
+      seenIndexNames.add(indexName);
+    }
+    merged.push(result);
+  }
+  return merged;
+}
+
 function instrumentKind(symbol: string): InstrumentKind {
   return isIndexSymbol(symbol) ? 'index' : 'stock';
 }
@@ -195,6 +247,9 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function scaledTencentNumber(value: unknown, scale: number): number | undefined {
+  if (value === undefined || value === null || String(value).trim() === '') {
+    return undefined;
+  }
   const parsed = Number(value);
   return Number.isFinite(parsed) && parsed >= 0 ? parsed * scale : undefined;
 }
@@ -252,11 +307,13 @@ export class TencentDataProvider implements MarketDataProvider {
 
   private readonly fetcher: typeof fetch;
   private readonly bseDirectory: BseSecurityDirectory | undefined;
+  private readonly indexSearch: SupplementalIndexSearch | undefined;
   private readonly accessDeniedBackoff: AccessDeniedBackoff;
 
   public constructor(options: TencentDataProviderOptions = {}) {
     this.fetcher = options.fetcher ?? fetch;
     this.bseDirectory = options.bseDirectory;
+    this.indexSearch = options.indexSearch;
     this.accessDeniedBackoff = new AccessDeniedBackoff(options.now ?? (() => new Date()));
   }
 
@@ -284,6 +341,9 @@ export class TencentDataProvider implements MarketDataProvider {
     const directoryRequest = this.bseDirectory
       ? this.bseDirectory.search(keyword, signal).catch(() => [])
       : Promise.resolve<StockSearchResult[]>([]);
+    const indexSearchRequest = this.indexSearch
+      ? this.indexSearch.search(keyword, signal).catch(() => [])
+      : Promise.resolve<StockSearchResult[]>([]);
     let tencentResults: StockSearchResult[] = [];
     let tencentError: unknown;
     try {
@@ -292,27 +352,39 @@ export class TencentDataProvider implements MarketDataProvider {
       tencentError = error;
     }
 
-    if (tencentResults.length > 0) {
-      return tencentResults;
+    const rawIndexResults = await indexSearchRequest;
+    if (signal?.aborted) {
+      return [];
+    }
+    const verifiedIndexResults = await this.verifyIndexResults(rawIndexResults, signal);
+    if (signal?.aborted) {
+      return [];
+    }
+    const combinedResults = mergeSearchResults(tencentResults, verifiedIndexResults);
+    if (combinedResults.length > 0) {
+      return combinedResults;
     }
 
     const directoryResults = await directoryRequest;
-    const codeQuery = normalizeCodeQuery(keyword);
-    if (codeQuery && directoryResults.length === 0) {
-      try {
-        const quote = (await this.fetchQuotes([codeQuery], signal))[0];
-        if (quote) {
-          return [
-            {
+    if (signal?.aborted) {
+      return [];
+    }
+    if (directoryResults.length === 0) {
+      const candidates = directCodeCandidates(keyword);
+      if (candidates.length > 0) {
+        try {
+          const quotes = await this.fetchQuotesRaw(candidates, signal);
+          if (quotes.length > 0) {
+            return quotes.map((quote) => ({
               symbol: quote.symbol,
               market: quote.market,
               kind: instrumentKind(quote.symbol),
               name: quote.name,
-            },
-          ];
+            }));
+          }
+        } catch (error: unknown) {
+          tencentError ??= error;
         }
-      } catch (error: unknown) {
-        tencentError ??= error;
       }
     }
 
@@ -323,6 +395,35 @@ export class TencentDataProvider implements MarketDataProvider {
       throw tencentError;
     }
     return [];
+  }
+
+  private async verifyIndexResults(
+    candidates: readonly StockSearchResult[],
+    signal?: AbortSignal,
+  ): Promise<StockSearchResult[]> {
+    if (candidates.length === 0 || signal?.aborted) {
+      return [];
+    }
+    const limited = candidates.slice(0, SEARCH_RESULT_LIMIT);
+    let quotes: RawMarketQuote[];
+    try {
+      quotes = await this.fetchQuotesRaw(limited, signal);
+    } catch {
+      return [];
+    }
+    const quoteBySymbol = new Map(quotes.map((quote) => [quote.symbol, quote]));
+    const verified: StockSearchResult[] = [];
+    for (const candidate of limited) {
+      const quote = quoteBySymbol.get(candidate.symbol);
+      if (!quote) {
+        continue;
+      }
+      verified.push({
+        ...candidate,
+        name: quote.name && quote.name !== quote.symbol ? quote.name : candidate.name,
+      });
+    }
+    return verified;
   }
 
   public async searchFunds(
@@ -341,11 +442,7 @@ export class TencentDataProvider implements MarketDataProvider {
     signal?: AbortSignal,
   ): Promise<RawMarketQuote[]> {
     try {
-      const quotes: RawMarketQuote[] = [];
-      for (let index = 0; index < symbols.length; index += BATCH_SIZE) {
-        const batch = symbols.slice(index, index + BATCH_SIZE);
-        quotes.push(...(await this.fetchBatch(batch, signal)));
-      }
+      const quotes = await this.fetchQuotesRaw(symbols, signal);
       this.accessDeniedBackoff.reset();
       return quotes;
     } catch (error: unknown) {
@@ -358,6 +455,18 @@ export class TencentDataProvider implements MarketDataProvider {
       }
       throw error;
     }
+  }
+
+  private async fetchQuotesRaw(
+    symbols: readonly NormalizedSymbol[],
+    signal?: AbortSignal,
+  ): Promise<RawMarketQuote[]> {
+    const quotes: RawMarketQuote[] = [];
+    for (let index = 0; index < symbols.length; index += BATCH_SIZE) {
+      const batch = symbols.slice(index, index + BATCH_SIZE);
+      quotes.push(...(await this.fetchBatch(batch, signal)));
+    }
+    return quotes;
   }
 
   private async fetchBatch(
@@ -428,6 +537,7 @@ export class TencentDataProvider implements MarketDataProvider {
 export interface TencentDataProviderOptions {
   fetcher?: typeof fetch;
   bseDirectory?: BseSecurityDirectory;
+  indexSearch?: SupplementalIndexSearch;
   now?: () => Date;
 }
 

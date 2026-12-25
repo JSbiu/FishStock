@@ -19,6 +19,12 @@ test('builds East Money URLs for market indices', () => {
   assert.equal(buildQuoteUrl('399001.SZI'), 'https://quote.eastmoney.com/zs399001.html');
 });
 
+test('builds East Money URLs for CSI and Beijing Stock Exchange indices', () => {
+  assert.equal(buildQuoteUrl('930955.CSI'), 'https://quote.eastmoney.com/zz/2.930955.html');
+  assert.equal(buildQuoteUrl('H30269.CSI'), 'https://quote.eastmoney.com/zz/2.H30269.html');
+  assert.equal(buildQuoteUrl('899050.BJI'), 'https://quote.eastmoney.com/zs899050.html');
+});
+
 test('builds East Money URLs for Hong Kong stocks and Tencent URLs for Hong Kong indices', () => {
   assert.equal(buildQuoteUrl('00700.HK'), 'https://quote.eastmoney.com/hk/00700.html');
   assert.equal(buildQuoteUrl('00700'), 'https://quote.eastmoney.com/hk/00700.html');

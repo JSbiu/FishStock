@@ -34,7 +34,7 @@ function inferAExchange(code: string): 'SH' | 'SZ' | 'BJ' {
 }
 
 export function isIndexSymbol(symbol: string): boolean {
-  return /\.(?:SHI|SZI|HKI)$/i.test(symbol.trim());
+  return /\.(?:SHI|SZI|CSI|BJI|HKI)$/i.test(symbol.trim());
 }
 
 export function isFuturesSymbol(symbol: string): boolean {
@@ -56,14 +56,24 @@ export function normalizeSymbol(input: string): NormalizedSymbol {
     return { symbol: `${futures[1]}.CNF`, market: 'CNF' };
   }
 
-  const aIndexSuffix = compact.match(/^(\d{6})[.:_-]?(SHI|SZI)$/);
+  const aIndexSuffix = compact.match(/^(\d{6})[.:_-]?(SHI|SZI|BJI)$/);
   if (aIndexSuffix) {
     return { symbol: `${aIndexSuffix[1]}.${aIndexSuffix[2]}`, market: 'CN' };
   }
 
-  const aIndexPrefix = compact.match(/^(SHI|SZI)[.:_-]?(\d{6})$/);
+  const aIndexPrefix = compact.match(/^(SHI|SZI|BJI)[.:_-]?(\d{6})$/);
   if (aIndexPrefix) {
     return { symbol: `${aIndexPrefix[2]}.${aIndexPrefix[1]}`, market: 'CN' };
+  }
+
+  const csiSuffix = compact.match(/^(\d{6}|[A-Z]\d{5})[.:_-]?CSI$/);
+  if (csiSuffix) {
+    return { symbol: `${csiSuffix[1]}.CSI`, market: 'CN' };
+  }
+
+  const csiPrefix = compact.match(/^CSI[.:_-]?(\d{6}|[A-Z]\d{5})$/);
+  if (csiPrefix) {
+    return { symbol: `${csiPrefix[1]}.CSI`, market: 'CN' };
   }
 
   const hkIndexSuffix = compact.match(/^([A-Z][A-Z0-9]{1,19})[.:_-]?HKI$/);

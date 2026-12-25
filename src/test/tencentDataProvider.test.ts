@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { NormalizedSymbol } from '../domain/models';
+import type { SupplementalIndexSearch } from '../data/eastmoneyIndexSearch';
 import {
   parseTencentFundSearchPayload,
   parseTencentPayload,
@@ -22,6 +23,17 @@ function row(name: string, price: string, previousClose: string, asOf: string): 
   return values;
 }
 
+function jsonQuoteResponse(payload: unknown): Response {
+  const escaped = [...JSON.stringify(payload)]
+    .map((character) =>
+      character.charCodeAt(0) > 127
+        ? `\\u${character.charCodeAt(0).toString(16).padStart(4, '0')}`
+        : character,
+    )
+    .join('');
+  return new Response(escaped);
+}
+
 test('maps normalized A-share and Hong Kong symbols to Tencent codes', () => {
   assert.equal(toTencentSymbol(A_SHARE), 'sh600519');
   assert.equal(toTencentSymbol({ symbol: '000001.SZ', market: 'CN' }), 'sz000001');
@@ -29,6 +41,9 @@ test('maps normalized A-share and Hong Kong symbols to Tencent codes', () => {
   assert.equal(toTencentSymbol(HK_SHARE), 'r_hk00700');
   assert.equal(toTencentSymbol({ symbol: '000001.SHI', market: 'CN' }), 'sh000001');
   assert.equal(toTencentSymbol({ symbol: '399001.SZI', market: 'CN' }), 'sz399001');
+  assert.equal(toTencentSymbol({ symbol: '930955.CSI', market: 'CN' }), 'cs930955');
+  assert.equal(toTencentSymbol({ symbol: 'H30269.CSI', market: 'CN' }), 'csH30269');
+  assert.equal(toTencentSymbol({ symbol: '899050.BJI', market: 'CN' }), 'bj899050');
   assert.equal(toTencentSymbol({ symbol: 'HSI.HKI', market: 'HK' }), 'r_hkHSI');
 });
 
@@ -363,4 +378,283 @@ test('parses old source timestamps and skips unusable rows', () => {
   );
   assert.equal(quotes.length, 1);
   assert.equal(quotes[0].asOf, Date.parse('2026-07-31T15:00:00+08:00'));
+});
+
+test('maps Tencent index search entries with cs and bj exchanges', () => {
+  const payload = String.raw`v_hint="cs~930955~\u7ea2\u5229\u4f4e\u6ce2~HLDB100~ZS^bj~899050~\u5317\u8bc150~BZ50~ZS"`;
+  assert.deepEqual(parseTencentSearchPayload(payload), [
+    {
+      symbol: '930955.CSI',
+      market: 'CN',
+      kind: 'index',
+      name: '红利低波',
+      abbreviation: 'HLDB100',
+    },
+    {
+      symbol: '899050.BJI',
+      market: 'CN',
+      kind: 'index',
+      name: '北证50',
+      abbreviation: 'BZ50',
+    },
+  ]);
+});
+
+test('parses CSI and Beijing index quotes and leaves blank valuation fields undefined', () => {
+  const csiRow = row('红利低波100', '1234.56', '1220.00', '20261225150000');
+  csiRow[37] = '';
+  csiRow[38] = '';
+  csiRow[39] = '';
+  csiRow[45] = '';
+  const bjiRow = row('北证50', '1500.20', '1490.10', '20261225150000');
+  bjiRow[37] = '100000';
+  bjiRow[45] = '';
+
+  const quotes = parseTencentPayload(
+    { cs930955: csiRow, bj899050: bjiRow },
+    [
+      { symbol: '930955.CSI', market: 'CN' },
+      { symbol: '899050.BJI', market: 'CN' },
+    ],
+  );
+
+  assert.deepEqual(
+    quotes.map((quote) => [
+      quote.symbol,
+      quote.name,
+      quote.price,
+      quote.turnoverAmount,
+      quote.totalMarketCap,
+    ]),
+    [
+      ['930955.CSI', '红利低波100', 1234.56, undefined, undefined],
+      ['899050.BJI', '北证50', 1500.2, 1000000000, undefined],
+    ],
+  );
+});
+
+test('merges supplemental Eastmoney index results verified against Tencent quotes', async () => {
+  const requested: string[] = [];
+  const indexSearch: SupplementalIndexSearch = {
+    search: async () => [
+      {
+        symbol: '930955.CSI',
+        market: 'CN',
+        kind: 'index',
+        name: '红利低波100',
+        abbreviation: 'HLDB100',
+      },
+      {
+        symbol: '930955.CSI',
+        market: 'CN',
+        kind: 'index',
+        name: '重复红利低波100',
+        abbreviation: 'CF',
+      },
+      {
+        symbol: 'H30269.CSI',
+        market: 'CN',
+        kind: 'index',
+        name: '红利低波100',
+        abbreviation: 'HLDB',
+      },
+      {
+        symbol: '899050.BJI',
+        market: 'CN',
+        kind: 'index',
+        name: '东方财富北证50',
+        abbreviation: 'BZ50',
+      },
+      {
+        symbol: '932000.CSI',
+        market: 'CN',
+        kind: 'index',
+        name: '中证2000',
+        abbreviation: 'ZZ2000',
+      },
+    ],
+  };
+  const quotePayload = {
+    cs930955: row('红利低波100', '1234.56', '1220.00', '20261225150000'),
+    csH30269: row('红利低波100', '2345.67', '2320.00', '20261225150000'),
+    bj899050: row('北证50', '1500.20', '1490.10', '20261225150000'),
+  };
+  const provider = new TencentDataProvider({
+    fetcher: async (input) => {
+      const url = String(input);
+      requested.push(url);
+      if (url.includes('smartbox.gtimg.cn')) {
+        return new Response(
+          String.raw`v_hint="sz~000333~\u7f8e\u7684\u96c6\u56e2~mdjt~GP-A"`,
+        );
+      }
+      return jsonQuoteResponse(quotePayload);
+    },
+    indexSearch,
+  });
+
+  assert.deepEqual(await provider.searchStocks('红利低波'), [
+    {
+      symbol: '000333.SZ',
+      market: 'CN',
+      kind: 'stock',
+      name: '美的集团',
+      abbreviation: 'mdjt',
+    },
+    {
+      symbol: '930955.CSI',
+      market: 'CN',
+      kind: 'index',
+      name: '红利低波100',
+      abbreviation: 'HLDB100',
+    },
+    {
+      symbol: '899050.BJI',
+      market: 'CN',
+      kind: 'index',
+      name: '北证50',
+      abbreviation: 'BZ50',
+    },
+  ]);
+  const quoteRequest = requested.find((url) => url.includes('qt.gtimg.cn'));
+  assert.equal(quoteRequest?.includes('cs930955'), true);
+  assert.equal(quoteRequest?.includes('csH30269'), true);
+  assert.equal(quoteRequest?.includes('bj899050'), true);
+  assert.equal(quoteRequest?.includes('cs932000'), true);
+});
+
+test('keeps Tencent results when supplemental index search throws', async () => {
+  let quoteRequested = false;
+  const provider = new TencentDataProvider({
+    fetcher: async (input) => {
+      const url = String(input);
+      if (url.includes('smartbox.gtimg.cn')) {
+        return new Response(
+          String.raw`v_hint="sz~000333~\u7f8e\u7684\u96c6\u56e2~mdjt~GP-A"`,
+        );
+      }
+      quoteRequested = true;
+      return new Response('{}');
+    },
+    indexSearch: {
+      search: async () => {
+        throw new Error('东方财富搜索失败');
+      },
+    },
+  });
+
+  assert.deepEqual(await provider.searchStocks('美的'), [
+    {
+      symbol: '000333.SZ',
+      market: 'CN',
+      kind: 'stock',
+      name: '美的集团',
+      abbreviation: 'mdjt',
+    },
+  ]);
+  assert.equal(quoteRequested, false);
+});
+
+test('keeps Tencent results when supplemental index quote verification fails', async () => {
+  const provider = new TencentDataProvider({
+    fetcher: async (input) => {
+      const url = String(input);
+      if (url.includes('smartbox.gtimg.cn')) {
+        return new Response(
+          String.raw`v_hint="sz~000333~\u7f8e\u7684\u96c6\u56e2~mdjt~GP-A"`,
+        );
+      }
+      return new Response('', { status: 500 });
+    },
+    indexSearch: {
+      search: async () => [
+        {
+          symbol: '930955.CSI',
+          market: 'CN',
+          kind: 'index',
+          name: '红利低波100',
+          abbreviation: 'HLDB100',
+        },
+      ],
+    },
+  });
+
+  assert.deepEqual(await provider.searchStocks('红利'), [
+    {
+      symbol: '000333.SZ',
+      market: 'CN',
+      kind: 'stock',
+      name: '美的集团',
+      abbreviation: 'mdjt',
+    },
+  ]);
+});
+
+test('falls back to direct quote lookup for CSI and BJI index codes without supplemental search', async () => {
+  const payload = {
+    cs930955: row('红利低波100', '1234.56', '1220.00', '20261225150000'),
+    csH30269: row('红利低波', '2345.67', '2320.00', '20261225150000'),
+    bj899050: row('北证50', '1500.20', '1490.10', '20261225150000'),
+  };
+  const requested: string[] = [];
+  const provider = new TencentDataProvider({
+    fetcher: async (input) => {
+      const url = String(input);
+      requested.push(url);
+      return url.includes('smartbox.gtimg.cn')
+        ? new Response('v_hint="N";')
+        : jsonQuoteResponse(payload);
+    },
+  });
+
+  assert.deepEqual(await provider.searchStocks('930955'), [
+    { symbol: '930955.CSI', market: 'CN', kind: 'index', name: '红利低波100' },
+  ]);
+  assert.deepEqual(await provider.searchStocks('H30269'), [
+    { symbol: 'H30269.CSI', market: 'CN', kind: 'index', name: '红利低波' },
+  ]);
+  assert.deepEqual(await provider.searchStocks('899050'), [
+    { symbol: '899050.BJI', market: 'CN', kind: 'index', name: '北证50' },
+  ]);
+  assert.equal(requested.some((url) => url.includes('cs930955')), true);
+  assert.equal(requested.some((url) => url.includes('csH30269')), true);
+  assert.equal(requested.some((url) => url.includes('bj899050')), true);
+});
+
+test('does not mutate quote 403 backoff state during supplemental index verification', async () => {
+  const provider = new TencentDataProvider({
+    fetcher: async (input) => {
+      const url = String(input);
+      if (url.includes('smartbox.gtimg.cn')) {
+        return new Response(
+          String.raw`v_hint="sz~000333~\u7f8e\u7684\u96c6\u56e2~mdjt~GP-A"`,
+        );
+      }
+      return new Response('', { status: 403 });
+    },
+    indexSearch: {
+      search: async () => [
+        {
+          symbol: '930955.CSI',
+          market: 'CN',
+          kind: 'index',
+          name: '红利低波100',
+          abbreviation: 'HLDB100',
+        },
+      ],
+    },
+  });
+
+  const results = await provider.searchStocks('红利低波');
+  assert.deepEqual(results, [
+    {
+      symbol: '000333.SZ',
+      market: 'CN',
+      kind: 'stock',
+      name: '美的集团',
+      abbreviation: 'mdjt',
+    },
+  ]);
+  assert.equal(provider.canAutomaticallyRefresh(), true);
+  assert.equal(provider.getNextAutomaticRetryAt(), undefined);
 });

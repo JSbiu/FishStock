@@ -5,25 +5,25 @@ export interface FuturesSessionRule {
 
 const SHFE_0230 = ['AU', 'AG'];
 const SHFE_0100 = ['CU', 'AL', 'ZN', 'PB', 'NI', 'SN', 'SS', 'AO', 'AD'];
-const SHFE_2300 = ['RB', 'HC', 'RU', 'BU', 'FU', 'SP', 'BR'];
+const SHFE_2300 = ['RB', 'HC', 'RU', 'BU', 'FU', 'SP', 'BR', 'CM', 'OP'];
 const SHFE_DAY_ONLY = ['WR'];
 const INE_0230 = ['SC'];
 const INE_0100 = ['BC'];
 const INE_2300 = ['LU', 'NR'];
 const INE_DAY_ONLY = ['EC'];
 const DCE_2300 = [
-  'A', 'B', 'C', 'CS', 'M', 'Y', 'P', 'RR',
+  'A', 'B', 'C', 'CS', 'M', 'Y', 'P', 'RR', 'BZ',
   'I', 'J', 'JM', 'L', 'V', 'PP', 'EG', 'EB', 'PG',
 ];
 const DCE_DAY_ONLY = ['JD', 'LH', 'BB', 'FB', 'LG'];
 const CZCE_2300 = [
   'CF', 'SR', 'TA', 'OI', 'MA', 'FG', 'RM', 'CY', 'UR',
-  'SA', 'PF', 'PX', 'SH', 'PR', 'ZC',
+  'SA', 'PF', 'PX', 'SH', 'PR', 'ZC', 'PL', 'SO',
 ];
 const CZCE_DAY_ONLY = [
   'WH', 'PM', 'RI', 'RS', 'JR', 'LR', 'SF', 'SM', 'AP', 'CJ', 'PK',
 ];
-const GFEX_DAY_ONLY = ['SI', 'LC', 'PS', 'PT', 'PD'];
+const GFEX_DAY_ONLY = ['SI', 'LC', 'PS', 'PT', 'PD', 'LI'];
 
 function rules(
   products: readonly string[],

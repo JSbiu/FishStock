@@ -3,7 +3,7 @@ import type {
   RawMarketQuote,
   StockSearchResult,
 } from '../domain/models';
-import { isSupportedFuturesSymbol } from '../domain/futuresSessions';
+import { futuresSessionRule } from '../domain/futuresSessions';
 import { isFuturesSymbol, isMainFuturesSymbol, normalizeSymbol } from '../domain/symbol';
 import { AccessDeniedBackoff } from './accessDeniedBackoff';
 import type { FuturesDataProvider } from './marketDataProvider';
@@ -126,9 +126,9 @@ function mainContractName(code: string, sourceName: string): string {
     (normalized.endsWith('主连') ? normalized : `${normalized}主连`);
 }
 
-function venueName(value: string): string {
+function venueName(value: string, fallbackVenue?: string): string {
   const clean = value.trim();
-  return VENUE_NAMES[clean] ?? (clean || '国内期货交易所');
+  return VENUE_NAMES[clean] ?? (clean || fallbackVenue || '国内期货交易所');
 }
 
 export function parseSinaFuturesPayload(
@@ -181,7 +181,7 @@ export function parseSinaFuturesPayload(
       openInterest: row[13],
       volume: row[14],
       volumeUnit: 'lot',
-      venue: venueName(row[15]),
+      venue: venueName(row[15], futuresSessionRule(normalized.symbol)?.venue),
       asOf,
     });
   }
@@ -208,11 +208,7 @@ export function parseSinaFuturesSuggestions(payload: string): StockSearchResult[
       seen.add(normalized.symbol);
       const code = normalized.symbol.slice(0, -4);
       const product = code.match(/^[A-Z]{1,3}/)?.[0];
-      if (
-        !product ||
-        FINANCIAL_FUTURES.has(product) ||
-        !isSupportedFuturesSymbol(normalized.symbol)
-      ) {
+      if (!product || FINANCIAL_FUTURES.has(product)) {
         continue;
       }
       results.push({
@@ -335,7 +331,8 @@ export class SinaFuturesProvider implements FuturesDataProvider {
 
     const direct = this.normalizeDirectQuery(cleanQuery);
     if (direct) {
-      if (!isSupportedFuturesSymbol(direct.symbol)) {
+      const directProduct = direct.symbol.slice(0, -4).match(/^[A-Z]{1,3}/)?.[0];
+      if (!directProduct || FINANCIAL_FUTURES.has(directProduct)) {
         return [];
       }
       const isMain = isMainFuturesSymbol(direct.symbol);
@@ -365,14 +362,17 @@ export class SinaFuturesProvider implements FuturesDataProvider {
       mainResults[0].symbol,
     ).map(resultFromQuote);
     const quotedBySymbol = new Map(quoteResults.map((item) => [item.symbol, item]));
-    const firstSymbol = mainResults[0].symbol;
+    const firstQuoted = quotedBySymbol.get(mainResults[0].symbol);
     return [
-      quotedBySymbol.get(firstSymbol) ?? mainResults[0],
+      ...(firstQuoted ? [firstQuoted] : []),
       ...candidates.flatMap((candidate) => {
         const result = quotedBySymbol.get(candidate.symbol);
         return result ? [result] : [];
       }),
-      ...mainResults.slice(1).map((item) => quotedBySymbol.get(item.symbol) ?? item),
+      ...mainResults.slice(1).flatMap((item) => {
+        const result = quotedBySymbol.get(item.symbol);
+        return result ? [result] : [];
+      }),
     ];
   }
 

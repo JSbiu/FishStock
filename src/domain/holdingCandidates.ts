@@ -4,7 +4,7 @@ import type {
   WatchlistState,
 } from './models';
 
-// 持仓仅允许 A 股、港股和境内 ETF；指数（.SHI/.SZI）、期货（.CNF）与美股不满足后缀。
+// 持仓仅允许 A 股、港股和境内 ETF；指数（.SHI/.SZI/.CSI/.BJI/.HKI）、期货（.CNF）与美股不满足后缀。
 const HOLDING_SYMBOL_PATTERN = /\.(?:SH|SZ|BJ|HK)$/;
 
 /**

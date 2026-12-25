@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { isMainFuturesSymbol, normalizeSymbol, SymbolFormatError } from '../domain/symbol';
+import {
+  isIndexSymbol,
+  isMainFuturesSymbol,
+  normalizeSymbol,
+  SymbolFormatError,
+} from '../domain/symbol';
 
 test('normalizes common A-share formats', () => {
   assert.deepEqual(normalizeSymbol('600519'), { symbol: '600519.SH', market: 'CN' });
@@ -19,6 +24,19 @@ test('normalizes A-share and Hong Kong index symbols without colliding with stoc
   assert.deepEqual(normalizeSymbol('szi399001'), { symbol: '399001.SZI', market: 'CN' });
   assert.deepEqual(normalizeSymbol('hsi.hki'), { symbol: 'HSI.HKI', market: 'HK' });
   assert.deepEqual(normalizeSymbol('hkihstech'), { symbol: 'HSTECH.HKI', market: 'HK' });
+});
+
+test('normalizes CSI and Beijing Stock Exchange index symbols', () => {
+  assert.deepEqual(normalizeSymbol('930955.CSI'), { symbol: '930955.CSI', market: 'CN' });
+  assert.deepEqual(normalizeSymbol('csi930955'), { symbol: '930955.CSI', market: 'CN' });
+  assert.deepEqual(normalizeSymbol('H30269.CSI'), { symbol: 'H30269.CSI', market: 'CN' });
+  assert.deepEqual(normalizeSymbol('csi:h30269'), { symbol: 'H30269.CSI', market: 'CN' });
+  assert.deepEqual(normalizeSymbol('899050.BJI'), { symbol: '899050.BJI', market: 'CN' });
+  assert.deepEqual(normalizeSymbol('bji899050'), { symbol: '899050.BJI', market: 'CN' });
+  assert.equal(isIndexSymbol('930955.CSI'), true);
+  assert.equal(isIndexSymbol('h30269.csi'), true);
+  assert.equal(isIndexSymbol('899050.BJI'), true);
+  assert.equal(isIndexSymbol('920189.BJ'), false);
 });
 
 test('normalizes domestic futures main and month contracts', () => {

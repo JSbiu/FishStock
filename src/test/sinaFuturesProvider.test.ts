@@ -16,6 +16,7 @@ function futuresRow(
   name: string,
   price: string,
   tradingDate = '2026-07-31',
+  venue = '沪',
 ): string {
   const row = Array<string>(45).fill('');
   row[0] = name;
@@ -27,7 +28,7 @@ function futuresRow(
   row[10] = '23665.000';
   row[13] = '250048';
   row[14] = '21604';
-  row[15] = '沪';
+  row[15] = venue;
   row[16] = '铝';
   row[17] = tradingDate;
   return `var hq_str_nf_${code}="${row.join(',')}";`;
@@ -190,19 +191,114 @@ test('accepts an active month code and rejects an expired contract with stale tr
   assert.deepEqual(await provider.searchFutures('AL2607'), []);
 });
 
-test('does not add futures whose product session is not covered', async () => {
-  let requestCount = 0;
+test('parses and searches newly listed commodity futures products', async () => {
+  const suggestions = parseSinaFuturesSuggestions(
+    'var suggestvalue="纯苯,87,bz0,bz0,纯苯,,纯苯,99,1,,,;氢氧化锂,87,li0,li0,氢氧化锂,,氢氧化锂,99,1,,,";',
+  );
+  assert.deepEqual(suggestions, [
+    { symbol: 'BZ0.CNF', market: 'CNF', kind: 'future', name: '纯苯主连' },
+    { symbol: 'LI0.CNF', market: 'CNF', kind: 'future', name: '氢氧化锂主连' },
+  ]);
+
+  const liQuotes = parseSinaFuturesPayload(
+    futuresRow('LI0', '氢氧化锂连续', '85000.000', '2026-07-31', ''),
+    [{ symbol: 'LI0.CNF', market: 'CNF' }],
+    NOW,
+  );
+  assert.equal(liQuotes.length, 1);
+  assert.equal(liQuotes[0].venue, '广州期货交易所');
+
+  const fetcher: typeof fetch = async (input) => {
+    const url = String(input);
+    if (url.includes('suggest3.sinajs.cn')) {
+      return new Response('var suggestvalue="纯苯,87,bz0,bz0,纯苯,,纯苯,99,1,,,";');
+    }
+    return new Response(futuresRow('BZ0', '纯苯连续', '7000.000', '2026-07-31', '连'));
+  };
   const provider = new SinaFuturesProvider({
-    fetcher: async () => {
-      requestCount += 1;
+    fetcher,
+    now: () => NOW,
+    decode: (bytes) => new TextDecoder().decode(bytes),
+  });
+
+  const bzResults = await provider.searchFutures('纯苯');
+  assert.equal(bzResults[0].symbol, 'BZ0.CNF');
+  assert.equal(bzResults[0].name, '纯苯主连');
+  assert.equal(bzResults[0].venue, '大连商品交易所');
+
+  const liProvider = new SinaFuturesProvider({
+    fetcher: async () => new Response(
+      futuresRow('LI0', '氢氧化锂连续', '85000.000', '2026-07-31', ''),
+    ),
+    now: () => NOW,
+    decode: (bytes) => new TextDecoder().decode(bytes),
+  });
+  const liResults = await liProvider.searchFutures('LI0');
+  assert.equal(liResults.length, 1);
+  assert.equal(liResults[0].symbol, 'LI0.CNF');
+  assert.equal(liResults[0].venue, '广州期货交易所');
+});
+
+test('allows unlisted commodity futures from Sina while still blocking financial futures', async () => {
+  const suggestedUrls: string[] = [];
+  const provider = new SinaFuturesProvider({
+    fetcher: async (input) => {
+      const url = String(input);
+      suggestedUrls.push(url);
+      if (url.includes('suggest3.sinajs.cn')) {
+        return new Response('var suggestvalue="未知主连,87,xx0,xx0,未知主连,,未知主连,99,1,,,";');
+      }
       return new Response(futuresRow('XX0', '未知主连', '100.000'));
     },
     now: () => NOW,
     decode: (bytes) => new TextDecoder().decode(bytes),
   });
 
-  assert.deepEqual(await provider.searchFutures('XX0'), []);
-  assert.equal(requestCount, 0);
+  assert.deepEqual(
+    (await provider.searchFutures('未知')).map((item) => item.symbol),
+    ['XX0.CNF'],
+  );
+  assert.deepEqual(
+    (await provider.searchFutures('XX0')).map((item) => item.symbol),
+    ['XX0.CNF'],
+  );
+
+  const requestCountBeforeFinancial = suggestedUrls.length;
+  assert.deepEqual(await provider.searchFutures('IF0'), []);
+  assert.deepEqual(await provider.searchFutures('IF2608'), []);
+  assert.equal(suggestedUrls.length, requestCountBeforeFinancial);
+
+  const emptyProvider = new SinaFuturesProvider({
+    fetcher: async (input) => {
+      const url = String(input);
+      if (url.includes('suggest3.sinajs.cn')) {
+        return new Response('var suggestvalue="退市品种,87,xx0,xx0,退市品种,,退市品种,99,1,,,";');
+      }
+      return new Response('');
+    },
+    now: () => NOW,
+    decode: (bytes) => new TextDecoder().decode(bytes),
+  });
+  assert.deepEqual(await emptyProvider.searchFutures('XX0'), []);
+  assert.deepEqual(await emptyProvider.searchFutures('退市品种'), []);
+
+  const partialSuggestProvider = new SinaFuturesProvider({
+    fetcher: async (input) => {
+      const url = String(input);
+      if (url.includes('suggest3.sinajs.cn')) {
+        return new Response(
+          'var suggestvalue="退市品种,87,xx0,xx0,退市品种,,退市品种,99,1,,,;纯苯,87,bz0,bz0,纯苯,,纯苯,99,1,,,";',
+        );
+      }
+      return new Response(futuresRow('BZ0', '纯苯连续', '7000.000', '2026-07-31', '连'));
+    },
+    now: () => NOW,
+    decode: (bytes) => new TextDecoder().decode(bytes),
+  });
+  assert.deepEqual(
+    (await partialSuggestProvider.searchFutures('苯')).map((item) => item.symbol),
+    ['BZ0.CNF'],
+  );
 });
 
 test('backs off repeated automatic refreshes after HTTP 403 and recovers on success', async () => {
